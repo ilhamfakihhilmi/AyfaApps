@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+web/node_modules/
+
+# Build outputs
+dist/
+web/dist/
+api/server
+api/server.exe
+api/bin/
+
+# Local environment & secrets
+.env
+.env.local
+.env.*.local
+web/.env
+web/.env.local
+api/.env
+api/.env.local
+*service-account*.json
+*firebase-adminsdk*.json
+google-credentials.json
+
+# Local dev data & tool caches
+api/data/*.json
+data/*.json
+.cache/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db

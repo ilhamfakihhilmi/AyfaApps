@@ -1,0 +1,982 @@
+package repository
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"cloud.google.com/go/firestore"
+	"google.golang.org/api/iterator"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"ayfa-api/internal/domain"
+)
+
+// FirestoreStore implements Store using Cloud Firestore.
+// Wallet balances and transactions are updated atomically inside Firestore transactions.
+type FirestoreStore struct {
+	client *firestore.Client
+	subMu  sync.RWMutex
+	subs   map[string]map[chan domain.SyncEvent]struct{}
+}
+
+func NewFirestoreStore(client *firestore.Client) *FirestoreStore {
+	return &FirestoreStore{
+		client: client,
+		subs:   make(map[string]map[chan domain.SyncEvent]struct{}),
+	}
+}
+
+func (s *FirestoreStore) famCol(familyID, sub string) *firestore.CollectionRef {
+	return s.client.Collection("families").Doc(familyID).Collection(sub)
+}
+
+func (s *FirestoreStore) publish(familyID, collection, action string, actor *domain.Member, summary string) {
+	actorUID, actorName := "", "Sistem"
+	if actor != nil {
+		actorUID = actor.UID
+		actorName = actor.DisplayName
+	}
+	evt := domain.SyncEvent{
+		FamilyID:   familyID,
+		Collection: collection,
+		Action:     action,
+		ActorUID:   actorUID,
+		ActorName:  actorName,
+		Summary:    summary,
+		Timestamp:  time.Now(),
+	}
+	s.subMu.RLock()
+	defer s.subMu.RUnlock()
+	for ch := range s.subs[familyID] {
+		select {
+		case ch <- evt:
+		default:
+		}
+	}
+}
+
+func (s *FirestoreStore) Subscribe(familyID string) (<-chan domain.SyncEvent, func()) {
+	ch := make(chan domain.SyncEvent, 32)
+	s.subMu.Lock()
+	if s.subs[familyID] == nil {
+		s.subs[familyID] = make(map[chan domain.SyncEvent]struct{})
+	}
+	s.subs[familyID][ch] = struct{}{}
+	s.subMu.Unlock()
+	return ch, func() {
+		s.subMu.Lock()
+		if m, ok := s.subs[familyID]; ok {
+			delete(m, ch)
+			close(ch)
+		}
+		s.subMu.Unlock()
+	}
+}
+
+func mapNotFound(err error) error {
+	if status.Code(err) == codes.NotFound {
+		return ErrNotFound
+	}
+	return err
+}
+
+func listAll[T any](ctx context.Context, col *firestore.CollectionRef) ([]T, error) {
+	iter := col.Documents(ctx)
+	defer iter.Stop()
+	var out []T
+	for {
+		doc, err := iter.Next()
+		if err == iterator.Done {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		var item T
+		if err := doc.DataTo(&item); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
+// --- Users ---
+
+func (s *FirestoreStore) GetUser(ctx context.Context, uid string) (*domain.User, error) {
+	snap, err := s.client.Collection("users").Doc(uid).Get(ctx)
+	if err != nil {
+		return nil, mapNotFound(err)
+	}
+	var u domain.User
+	if err := snap.DataTo(&u); err != nil {
+		return nil, err
+	}
+	u.HasPIN = u.PINHash != ""
+	return &u, nil
+}
+
+func (s *FirestoreStore) GetUserByEmail(ctx context.Context, email string) (*domain.User, error) {
+	iter := s.client.Collection("users").Where("email", "==", strings.ToLower(strings.TrimSpace(email))).Limit(1).Documents(ctx)
+	defer iter.Stop()
+	doc, err := iter.Next()
+	if err == iterator.Done {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	var u domain.User
+	if err := doc.DataTo(&u); err != nil {
+		return nil, err
+	}
+	u.HasPIN = u.PINHash != ""
+	return &u, nil
+}
+
+func (s *FirestoreStore) SaveUser(ctx context.Context, user *domain.User) error {
+	_, err := s.client.Collection("users").Doc(user.UID).Set(ctx, user)
+	return err
+}
+
+func (s *FirestoreStore) ListDevUsers(_ context.Context) ([]domain.User, error) {
+	return nil, ErrForbidden
+}
+
+// --- Families, Members & Invites ---
+
+func (s *FirestoreStore) CreateFamily(ctx context.Context, fam *domain.Family, founder *domain.Member) error {
+	return s.client.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+		famRef := s.client.Collection("families").Doc(fam.ID)
+		memRef := famRef.Collection("members").Doc(founder.UID)
+		userRef := s.client.Collection("users").Doc(founder.UID)
+		if err := tx.Set(famRef, fam); err != nil {
+			return err
+		}
+		if err := tx.Set(memRef, founder); err != nil {
+			return err
+		}
+		return tx.Update(userRef, []firestore.Update{{Path: "familyId", Value: fam.ID}})
+	})
+}
+
+func (s *FirestoreStore) GetFamily(ctx context.Context, familyID string) (*domain.Family, error) {
+	snap, err := s.client.Collection("families").Doc(familyID).Get(ctx)
+	if err != nil {
+		return nil, mapNotFound(err)
+	}
+	var fam domain.Family
+	if err := snap.DataTo(&fam); err != nil {
+		return nil, err
+	}
+	return &fam, nil
+}
+
+func (s *FirestoreStore) UpdateFamily(ctx context.Context, fam *domain.Family) error {
+	_, err := s.client.Collection("families").Doc(fam.ID).Set(ctx, fam)
+	if err == nil {
+		s.publish(fam.ID, "settings", "update", nil, "Pengaturan keluarga diperbarui")
+	}
+	return err
+}
+
+func (s *FirestoreStore) IsFamilyMember(ctx context.Context, familyID, uid string) (bool, error) {
+	snap, err := s.famCol(familyID, "members").Doc(uid).Get(ctx)
+	if err != nil {
+		if status.Code(err) == codes.NotFound {
+			return false, nil
+		}
+		return false, err
+	}
+	return snap.Exists(), nil
+}
+
+func (s *FirestoreStore) ListMembers(ctx context.Context, familyID string) ([]domain.Member, error) {
+	return listAll[domain.Member](ctx, s.famCol(familyID, "members"))
+}
+
+func (s *FirestoreStore) AddMember(ctx context.Context, familyID string, m *domain.Member) error {
+	err := s.client.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+		if err := tx.Set(s.famCol(familyID, "members").Doc(m.UID), m); err != nil {
+			return err
+		}
+		return tx.Update(s.client.Collection("users").Doc(m.UID), []firestore.Update{{Path: "familyId", Value: familyID}})
+	})
+	if err == nil {
+		s.publish(familyID, "members", "create", m, fmt.Sprintf("%s bergabung ke ruang keluarga", m.DisplayName))
+	}
+	return err
+}
+
+func (s *FirestoreStore) CreateInvite(ctx context.Context, familyID string, inv *domain.Invite) error {
+	_, err := s.famCol(familyID, "invites").Doc(inv.ID).Set(ctx, inv)
+	return err
+}
+
+func (s *FirestoreStore) ListInvites(ctx context.Context, familyID string) ([]domain.Invite, error) {
+	return listAll[domain.Invite](ctx, s.famCol(familyID, "invites"))
+}
+
+func (s *FirestoreStore) FindInviteByCode(ctx context.Context, code string) (*domain.Invite, error) {
+	iter := s.client.CollectionGroup("invites").Where("code", "==", strings.ToUpper(strings.TrimSpace(code))).Limit(1).Documents(ctx)
+	defer iter.Stop()
+	doc, err := iter.Next()
+	if err == iterator.Done {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	var inv domain.Invite
+	if err := doc.DataTo(&inv); err != nil {
+		return nil, err
+	}
+	return &inv, nil
+}
+
+func (s *FirestoreStore) UpdateInvite(ctx context.Context, familyID string, inv *domain.Invite) error {
+	_, err := s.famCol(familyID, "invites").Doc(inv.ID).Set(ctx, inv)
+	return err
+}
+
+// --- Wallets ---
+
+func (s *FirestoreStore) ListWallets(ctx context.Context, familyID string, includeDeleted bool) ([]domain.Wallet, error) {
+	items, err := listAll[domain.Wallet](ctx, s.famCol(familyID, "wallets"))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.Wallet, 0, len(items))
+	for _, w := range items {
+		if !includeDeleted && w.DeletedAt != nil {
+			continue
+		}
+		w.BalanceIDR = domain.ComputeBalanceIDR(w.Balance, w.Currency, w.RateToIDR)
+		out = append(out, w)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (s *FirestoreStore) GetWallet(ctx context.Context, familyID, id string) (*domain.Wallet, error) {
+	snap, err := s.famCol(familyID, "wallets").Doc(id).Get(ctx)
+	if err != nil {
+		return nil, mapNotFound(err)
+	}
+	var w domain.Wallet
+	if err := snap.DataTo(&w); err != nil {
+		return nil, err
+	}
+	w.BalanceIDR = domain.ComputeBalanceIDR(w.Balance, w.Currency, w.RateToIDR)
+	return &w, nil
+}
+
+func (s *FirestoreStore) SaveWallet(ctx context.Context, familyID string, w *domain.Wallet, actor *domain.Member, action string) error {
+	w.BalanceIDR = domain.ComputeBalanceIDR(w.Balance, w.Currency, w.RateToIDR)
+	_, err := s.famCol(familyID, "wallets").Doc(w.ID).Set(ctx, w)
+	if err == nil {
+		s.publish(familyID, "wallets", action, actor, fmt.Sprintf("Wallet %s (%s)", w.Name, action))
+	}
+	return err
+}
+
+// --- Transactions (Firestore Transactions) ---
+
+func (s *FirestoreStore) ListTransactions(ctx context.Context, familyID string, includeDeleted bool) ([]domain.Transaction, error) {
+	items, err := listAll[domain.Transaction](ctx, s.famCol(familyID, "transactions"))
+	if err != nil {
+		return nil, err
+	}
+	wallets, _ := s.ListWallets(ctx, familyID, true)
+	wNames := make(map[string]string, len(wallets))
+	for _, w := range wallets {
+		wNames[w.ID] = w.Name
+	}
+	out := make([]domain.Transaction, 0, len(items))
+	for _, tx := range items {
+		if !includeDeleted && tx.DeletedAt != nil {
+			continue
+		}
+		tx.WalletName = wNames[tx.WalletID]
+		if tx.ToWalletID != "" {
+			tx.ToWalletName = wNames[tx.ToWalletID]
+		}
+		out = append(out, tx)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Date == out[j].Date {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].Date > out[j].Date
+	})
+	return out, nil
+}
+
+func (s *FirestoreStore) FindTransactionByClientTxID(ctx context.Context, familyID, clientTxID string) (*domain.Transaction, error) {
+	if clientTxID == "" {
+		return nil, ErrNotFound
+	}
+	iter := s.famCol(familyID, "transactions").Where("clientTxId", "==", clientTxID).Limit(1).Documents(ctx)
+	defer iter.Stop()
+	doc, err := iter.Next()
+	if err == iterator.Done {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	var tx domain.Transaction
+	if err := doc.DataTo(&tx); err != nil {
+		return nil, err
+	}
+	return &tx, nil
+}
+
+func (s *FirestoreStore) CreateTransactionAtomic(ctx context.Context, familyID string, newTx *domain.Transaction, actor *domain.Member) (*domain.Transaction, bool, error) {
+	if newTx.ClientTxID != "" {
+		if existing, err := s.FindTransactionByClientTxID(ctx, familyID, newTx.ClientTxID); err == nil {
+			return existing, true, nil
+		}
+	}
+	err := s.client.RunTransaction(ctx, func(ctx context.Context, ftx *firestore.Transaction) error {
+		wRef := s.famCol(familyID, "wallets").Doc(newTx.WalletID)
+		wSnap, err := ftx.Get(wRef)
+		if err != nil {
+			return mapNotFound(err)
+		}
+		var w domain.Wallet
+		if err := wSnap.DataTo(&w); err != nil {
+			return err
+		}
+		if w.DeletedAt != nil {
+			return ErrNotFound
+		}
+		newTx.Currency = w.Currency
+		newTx.AmountIDR = domain.ComputeBalanceIDR(newTx.Amount, w.Currency, w.RateToIDR)
+		newTx.WalletName = w.Name
+
+		now := time.Now()
+		switch newTx.Type {
+		case "income":
+			w.Balance += newTx.Amount
+		case "expense":
+			w.Balance -= newTx.Amount
+		case "transfer":
+			twRef := s.famCol(familyID, "wallets").Doc(newTx.ToWalletID)
+			twSnap, err := ftx.Get(twRef)
+			if err != nil {
+				return mapNotFound(err)
+			}
+			var tw domain.Wallet
+			if err := twSnap.DataTo(&tw); err != nil {
+				return err
+			}
+			if tw.DeletedAt != nil {
+				return ErrNotFound
+			}
+			newTx.ToWalletName = tw.Name
+			w.Balance -= newTx.Amount
+			credit := newTx.Amount
+			if tw.Currency != w.Currency {
+				if tw.Currency == "IDR" {
+					credit = newTx.AmountIDR
+				} else if tw.RateToIDR > 0 {
+					credit = (newTx.AmountIDR * 100) / tw.RateToIDR
+				}
+			}
+			tw.Balance += credit
+			tw.BalanceIDR = domain.ComputeBalanceIDR(tw.Balance, tw.Currency, tw.RateToIDR)
+			tw.UpdatedAt = now
+			if err := ftx.Set(twRef, &tw); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("tipe transaksi tidak valid: %s", newTx.Type)
+		}
+		w.BalanceIDR = domain.ComputeBalanceIDR(w.Balance, w.Currency, w.RateToIDR)
+		w.UpdatedAt = now
+		if err := ftx.Set(wRef, &w); err != nil {
+			return err
+		}
+		return ftx.Set(s.famCol(familyID, "transactions").Doc(newTx.ID), newTx)
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	s.publish(familyID, "transactions", "create", actor, fmt.Sprintf("%s mencatat %s", newTx.CreatedByName, newTx.Category))
+	return newTx, false, nil
+}
+
+func (s *FirestoreStore) adjustTxAndWallets(ctx context.Context, familyID, id string, reverse bool, actor *domain.Member) error {
+	var category string
+	err := s.client.RunTransaction(ctx, func(ctx context.Context, ftx *firestore.Transaction) error {
+		txRef := s.famCol(familyID, "transactions").Doc(id)
+		txSnap, err := ftx.Get(txRef)
+		if err != nil {
+			return mapNotFound(err)
+		}
+		var tr domain.Transaction
+		if err := txSnap.DataTo(&tr); err != nil {
+			return err
+		}
+		category = tr.Category
+		if reverse && tr.DeletedAt != nil {
+			return nil
+		}
+		if !reverse && tr.DeletedAt == nil {
+			return nil
+		}
+		sign := int64(1)
+		if reverse {
+			sign = -1
+		}
+		wRef := s.famCol(familyID, "wallets").Doc(tr.WalletID)
+		wSnap, err := ftx.Get(wRef)
+		if err != nil {
+			return mapNotFound(err)
+		}
+		var w domain.Wallet
+		if err := wSnap.DataTo(&w); err != nil {
+			return err
+		}
+		now := time.Now()
+		switch tr.Type {
+		case "income":
+			w.Balance += sign * tr.Amount
+		case "expense":
+			w.Balance -= sign * tr.Amount
+		case "transfer":
+			twRef := s.famCol(familyID, "wallets").Doc(tr.ToWalletID)
+			twSnap, err := ftx.Get(twRef)
+			if err != nil {
+				return mapNotFound(err)
+			}
+			var tw domain.Wallet
+			if err := twSnap.DataTo(&tw); err != nil {
+				return err
+			}
+			w.Balance -= sign * tr.Amount
+			credit := tr.Amount
+			if tw.Currency != w.Currency {
+				if tw.Currency == "IDR" {
+					credit = tr.AmountIDR
+				} else if tw.RateToIDR > 0 {
+					credit = (tr.AmountIDR * 100) / tw.RateToIDR
+				}
+			}
+			tw.Balance += sign * credit
+			tw.BalanceIDR = domain.ComputeBalanceIDR(tw.Balance, tw.Currency, tw.RateToIDR)
+			tw.UpdatedAt = now
+			if err := ftx.Set(twRef, &tw); err != nil {
+				return err
+			}
+		}
+		w.BalanceIDR = domain.ComputeBalanceIDR(w.Balance, w.Currency, w.RateToIDR)
+		w.UpdatedAt = now
+		if err := ftx.Set(wRef, &w); err != nil {
+			return err
+		}
+		if reverse {
+			tr.DeletedAt = &now
+		} else {
+			tr.DeletedAt = nil
+		}
+		return ftx.Set(txRef, &tr)
+	})
+	if err == nil {
+		action := "restore"
+		if reverse {
+			action = "delete"
+		}
+		s.publish(familyID, "transactions", action, actor, fmt.Sprintf("Transaksi %s diperbarui", category))
+	}
+	return err
+}
+
+func (s *FirestoreStore) SoftDeleteTransactionAtomic(ctx context.Context, familyID, id string, actor *domain.Member) error {
+	return s.adjustTxAndWallets(ctx, familyID, id, true, actor)
+}
+
+func (s *FirestoreStore) RestoreTransactionAtomic(ctx context.Context, familyID, id string, actor *domain.Member) error {
+	return s.adjustTxAndWallets(ctx, familyID, id, false, actor)
+}
+
+// --- Remaining Collections ---
+
+func (s *FirestoreStore) ListBudgets(ctx context.Context, familyID string, includeDeleted bool) ([]domain.Budget, error) {
+	items, err := listAll[domain.Budget](ctx, s.famCol(familyID, "budgets"))
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.Budget
+	for _, x := range items {
+		if includeDeleted || x.DeletedAt == nil {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+func (s *FirestoreStore) SaveBudget(ctx context.Context, familyID string, b *domain.Budget, actor *domain.Member, action string) error {
+	_, err := s.famCol(familyID, "budgets").Doc(b.ID).Set(ctx, b)
+	if err == nil {
+		s.publish(familyID, "budgets", action, actor, b.Category)
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListBills(ctx context.Context, familyID string, includeDeleted bool) ([]domain.Bill, error) {
+	items, err := listAll[domain.Bill](ctx, s.famCol(familyID, "bills"))
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.Bill
+	for _, x := range items {
+		if includeDeleted || x.DeletedAt == nil {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+func (s *FirestoreStore) GetBill(ctx context.Context, familyID, id string) (*domain.Bill, error) {
+	snap, err := s.famCol(familyID, "bills").Doc(id).Get(ctx)
+	if err != nil {
+		return nil, mapNotFound(err)
+	}
+	var b domain.Bill
+	if err := snap.DataTo(&b); err != nil {
+		return nil, err
+	}
+	return &b, nil
+}
+func (s *FirestoreStore) SaveBill(ctx context.Context, familyID string, b *domain.Bill, actor *domain.Member, action string) error {
+	_, err := s.famCol(familyID, "bills").Doc(b.ID).Set(ctx, b)
+	if err == nil {
+		s.publish(familyID, "bills", action, actor, b.Name)
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListDebts(ctx context.Context, familyID string, includeDeleted bool) ([]domain.Debt, error) {
+	items, err := listAll[domain.Debt](ctx, s.famCol(familyID, "debts"))
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.Debt
+	for _, x := range items {
+		if includeDeleted || x.DeletedAt == nil {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+func (s *FirestoreStore) GetDebt(ctx context.Context, familyID, id string) (*domain.Debt, error) {
+	snap, err := s.famCol(familyID, "debts").Doc(id).Get(ctx)
+	if err != nil {
+		return nil, mapNotFound(err)
+	}
+	var d domain.Debt
+	if err := snap.DataTo(&d); err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+func (s *FirestoreStore) SaveDebt(ctx context.Context, familyID string, d *domain.Debt, actor *domain.Member, action string) error {
+	_, err := s.famCol(familyID, "debts").Doc(d.ID).Set(ctx, d)
+	if err == nil {
+		s.publish(familyID, "debts", action, actor, d.Name)
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListGoals(ctx context.Context, familyID string, includeDeleted bool) ([]domain.Goal, error) {
+	items, err := listAll[domain.Goal](ctx, s.famCol(familyID, "goals"))
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.Goal
+	for _, x := range items {
+		if includeDeleted || x.DeletedAt == nil {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+func (s *FirestoreStore) GetGoal(ctx context.Context, familyID, id string) (*domain.Goal, error) {
+	snap, err := s.famCol(familyID, "goals").Doc(id).Get(ctx)
+	if err != nil {
+		return nil, mapNotFound(err)
+	}
+	var g domain.Goal
+	if err := snap.DataTo(&g); err != nil {
+		return nil, err
+	}
+	return &g, nil
+}
+func (s *FirestoreStore) SaveGoal(ctx context.Context, familyID string, g *domain.Goal, actor *domain.Member, action string) error {
+	_, err := s.famCol(familyID, "goals").Doc(g.ID).Set(ctx, g)
+	if err == nil {
+		s.publish(familyID, "goals", action, actor, g.Name)
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListAssets(ctx context.Context, familyID string, includeDeleted bool) ([]domain.Asset, error) {
+	items, err := listAll[domain.Asset](ctx, s.famCol(familyID, "assets"))
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.Asset
+	for _, x := range items {
+		if includeDeleted || x.DeletedAt == nil {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+func (s *FirestoreStore) SaveAsset(ctx context.Context, familyID string, a *domain.Asset, actor *domain.Member, action string) error {
+	_, err := s.famCol(familyID, "assets").Doc(a.ID).Set(ctx, a)
+	if err == nil {
+		s.publish(familyID, "assets", action, actor, a.Name)
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListEvents(ctx context.Context, familyID string, includeDeleted bool) ([]domain.Event, error) {
+	items, err := listAll[domain.Event](ctx, s.famCol(familyID, "events"))
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.Event
+	for _, x := range items {
+		if includeDeleted || x.DeletedAt == nil {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+func (s *FirestoreStore) SaveEvent(ctx context.Context, familyID string, e *domain.Event, actor *domain.Member, action string) error {
+	_, err := s.famCol(familyID, "events").Doc(e.ID).Set(ctx, e)
+	if err == nil {
+		s.publish(familyID, "events", action, actor, e.Title)
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListTasks(ctx context.Context, familyID string, includeDeleted bool) ([]domain.Task, error) {
+	items, err := listAll[domain.Task](ctx, s.famCol(familyID, "tasks"))
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.Task
+	for _, x := range items {
+		if includeDeleted || x.DeletedAt == nil {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+func (s *FirestoreStore) SaveTask(ctx context.Context, familyID string, t *domain.Task, actor *domain.Member, action string) error {
+	_, err := s.famCol(familyID, "tasks").Doc(t.ID).Set(ctx, t)
+	if err == nil {
+		s.publish(familyID, "tasks", action, actor, t.Title)
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListShoppingItems(ctx context.Context, familyID string, includeDeleted bool) ([]domain.ShoppingItem, error) {
+	items, err := listAll[domain.ShoppingItem](ctx, s.famCol(familyID, "shoppingItems"))
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.ShoppingItem
+	for _, x := range items {
+		if includeDeleted || x.DeletedAt == nil {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+func (s *FirestoreStore) SaveShoppingItem(ctx context.Context, familyID string, it *domain.ShoppingItem, actor *domain.Member, action string) error {
+	_, err := s.famCol(familyID, "shoppingItems").Doc(it.ID).Set(ctx, it)
+	if err == nil {
+		s.publish(familyID, "shoppingItems", action, actor, it.Name)
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListLinks(ctx context.Context, familyID string, includeDeleted bool) ([]domain.LinkItem, error) {
+	items, err := listAll[domain.LinkItem](ctx, s.famCol(familyID, "links"))
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.LinkItem
+	for _, x := range items {
+		if includeDeleted || x.DeletedAt == nil {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+func (s *FirestoreStore) SaveLink(ctx context.Context, familyID string, l *domain.LinkItem, actor *domain.Member, action string) error {
+	_, err := s.famCol(familyID, "links").Doc(l.ID).Set(ctx, l)
+	if err == nil {
+		s.publish(familyID, "links", action, actor, l.Title)
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListVehicles(ctx context.Context, familyID string, includeDeleted bool) ([]domain.Vehicle, error) {
+	items, err := listAll[domain.Vehicle](ctx, s.famCol(familyID, "vehicles"))
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.Vehicle
+	for _, x := range items {
+		if includeDeleted || x.DeletedAt == nil {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+func (s *FirestoreStore) GetVehicle(ctx context.Context, familyID, id string) (*domain.Vehicle, error) {
+	snap, err := s.famCol(familyID, "vehicles").Doc(id).Get(ctx)
+	if err != nil {
+		return nil, mapNotFound(err)
+	}
+	var v domain.Vehicle
+	if err := snap.DataTo(&v); err != nil {
+		return nil, err
+	}
+	return &v, nil
+}
+func (s *FirestoreStore) SaveVehicle(ctx context.Context, familyID string, v *domain.Vehicle, actor *domain.Member, action string) error {
+	_, err := s.famCol(familyID, "vehicles").Doc(v.ID).Set(ctx, v)
+	if err == nil {
+		s.publish(familyID, "vehicles", action, actor, v.Name)
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListServiceLogs(ctx context.Context, familyID string, includeDeleted bool) ([]domain.ServiceLog, error) {
+	items, err := listAll[domain.ServiceLog](ctx, s.famCol(familyID, "serviceLogs"))
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.ServiceLog
+	for _, x := range items {
+		if includeDeleted || x.DeletedAt == nil {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+func (s *FirestoreStore) SaveServiceLog(ctx context.Context, familyID string, sl *domain.ServiceLog, actor *domain.Member, action string) error {
+	_, err := s.famCol(familyID, "serviceLogs").Doc(sl.ID).Set(ctx, sl)
+	if err == nil {
+		s.publish(familyID, "serviceLogs", action, actor, sl.VehicleName)
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListHomeAssets(ctx context.Context, familyID string, includeDeleted bool) ([]domain.HomeAsset, error) {
+	items, err := listAll[domain.HomeAsset](ctx, s.famCol(familyID, "homeAssets"))
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.HomeAsset
+	for _, x := range items {
+		if includeDeleted || x.DeletedAt == nil {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+func (s *FirestoreStore) SaveHomeAsset(ctx context.Context, familyID string, h *domain.HomeAsset, actor *domain.Member, action string) error {
+	_, err := s.famCol(familyID, "homeAssets").Doc(h.ID).Set(ctx, h)
+	if err == nil {
+		s.publish(familyID, "homeAssets", action, actor, h.Name)
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListJournals(ctx context.Context, familyID string, includeDeleted bool) ([]domain.Journal, error) {
+	items, err := listAll[domain.Journal](ctx, s.famCol(familyID, "journals"))
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.Journal
+	for _, x := range items {
+		if includeDeleted || x.DeletedAt == nil {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+func (s *FirestoreStore) SaveJournal(ctx context.Context, familyID string, j *domain.Journal, actor *domain.Member, action string) error {
+	_, err := s.famCol(familyID, "journals").Doc(j.ID).Set(ctx, j)
+	if err == nil {
+		s.publish(familyID, "journals", action, actor, j.Title)
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListTimeline(ctx context.Context, familyID string, includeDeleted bool) ([]domain.TimelineItem, error) {
+	items, err := listAll[domain.TimelineItem](ctx, s.famCol(familyID, "timeline"))
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.TimelineItem
+	for _, x := range items {
+		if includeDeleted || x.DeletedAt == nil {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+func (s *FirestoreStore) SaveTimeline(ctx context.Context, familyID string, t *domain.TimelineItem, actor *domain.Member, action string) error {
+	_, err := s.famCol(familyID, "timeline").Doc(t.ID).Set(ctx, t)
+	if err == nil {
+		s.publish(familyID, "timeline", action, actor, t.Title)
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListApprovals(ctx context.Context, familyID string, includeDeleted bool) ([]domain.Approval, error) {
+	items, err := listAll[domain.Approval](ctx, s.famCol(familyID, "approvals"))
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.Approval
+	for _, x := range items {
+		if includeDeleted || x.DeletedAt == nil {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+func (s *FirestoreStore) GetApproval(ctx context.Context, familyID, id string) (*domain.Approval, error) {
+	snap, err := s.famCol(familyID, "approvals").Doc(id).Get(ctx)
+	if err != nil {
+		return nil, mapNotFound(err)
+	}
+	var a domain.Approval
+	if err := snap.DataTo(&a); err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+func (s *FirestoreStore) SaveApproval(ctx context.Context, familyID string, a *domain.Approval, actor *domain.Member, action string) error {
+	_, err := s.famCol(familyID, "approvals").Doc(a.ID).Set(ctx, a)
+	if err == nil {
+		s.publish(familyID, "approvals", action, actor, a.Title)
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListSplits(ctx context.Context, familyID string, includeDeleted bool) ([]domain.SplitExpense, error) {
+	items, err := listAll[domain.SplitExpense](ctx, s.famCol(familyID, "splits"))
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.SplitExpense
+	for _, x := range items {
+		if includeDeleted || x.DeletedAt == nil {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+func (s *FirestoreStore) GetSplit(ctx context.Context, familyID, id string) (*domain.SplitExpense, error) {
+	snap, err := s.famCol(familyID, "splits").Doc(id).Get(ctx)
+	if err != nil {
+		return nil, mapNotFound(err)
+	}
+	var sp domain.SplitExpense
+	if err := snap.DataTo(&sp); err != nil {
+		return nil, err
+	}
+	return &sp, nil
+}
+func (s *FirestoreStore) SaveSplit(ctx context.Context, familyID string, sp *domain.SplitExpense, actor *domain.Member, action string) error {
+	_, err := s.famCol(familyID, "splits").Doc(sp.ID).Set(ctx, sp)
+	if err == nil {
+		s.publish(familyID, "splits", action, actor, sp.Title)
+	}
+	return err
+}
+
+// --- Private (strictly under users/{uid}/private) ---
+
+func (s *FirestoreStore) ListPrivateItems(ctx context.Context, uid string) ([]domain.PrivateItem, error) {
+	items, err := listAll[domain.PrivateItem](ctx, s.client.Collection("users").Doc(uid).Collection("private"))
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.PrivateItem
+	for _, it := range items {
+		if it.DeletedAt == nil {
+			out = append(out, it)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (s *FirestoreStore) SavePrivateItem(ctx context.Context, uid string, item *domain.PrivateItem) error {
+	cp := *item
+	cp.UID = uid
+	cp.Content = ""
+	_, err := s.client.Collection("users").Doc(uid).Collection("private").Doc(cp.ID).Set(ctx, &cp)
+	return err
+}
+
+func (s *FirestoreStore) DeletePrivateItem(ctx context.Context, uid, id string) error {
+	now := time.Now()
+	_, err := s.client.Collection("users").Doc(uid).Collection("private").Doc(id).Update(ctx, []firestore.Update{{Path: "deletedAt", Value: &now}})
+	return mapNotFound(err)
+}
+
+// --- Trash ---
+
+func (s *FirestoreStore) ListTrash(ctx context.Context, familyID string) ([]domain.TrashEntry, error) {
+	var out []domain.TrashEntry
+	if txs, err := s.ListTransactions(ctx, familyID, true); err == nil {
+		for _, x := range txs {
+			if x.DeletedAt != nil {
+				out = append(out, domain.TrashEntry{Collection: "transactions", ID: x.ID, Label: x.Category + " — " + x.Note, Amount: x.AmountIDR, DeletedAt: *x.DeletedAt})
+			}
+		}
+	}
+	if bills, err := s.ListBills(ctx, familyID, true); err == nil {
+		for _, x := range bills {
+			if x.DeletedAt != nil {
+				out = append(out, domain.TrashEntry{Collection: "bills", ID: x.ID, Label: x.Name, Amount: x.Amount, DeletedAt: *x.DeletedAt})
+			}
+		}
+	}
+	if goals, err := s.ListGoals(ctx, familyID, true); err == nil {
+		for _, x := range goals {
+			if x.DeletedAt != nil {
+				out = append(out, domain.TrashEntry{Collection: "goals", ID: x.ID, Label: x.Name, Amount: x.TargetAmount, DeletedAt: *x.DeletedAt})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].DeletedAt.After(out[j].DeletedAt) })
+	return out, nil
+}
+
+func (s *FirestoreStore) RestoreItem(ctx context.Context, familyID, collection, id string, actor *domain.Member) error {
+	if collection == "transactions" {
+		return s.RestoreTransactionAtomic(ctx, familyID, id, actor)
+	}
+	_, err := s.famCol(familyID, collection).Doc(id).Update(ctx, []firestore.Update{{Path: "deletedAt", Value: nil}})
+	if err == nil {
+		s.publish(familyID, collection, "restore", actor, "Data dipulihkan")
+	}
+	return mapNotFound(err)
+}

@@ -1,0 +1,72 @@
+package config
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/joho/godotenv"
+)
+
+type Config struct {
+	Port                 string
+	AppMode              string // "dev" or "firebase"
+	DataFile             string
+	CORSOrigin           string
+	EncryptionKey        []byte
+	PrivateSessionSecret string
+	FirebaseProjectID    string
+	GeminiAPIKey         string
+}
+
+func Load() (*Config, error) {
+	_ = godotenv.Load()
+
+	mode := strings.ToLower(strings.TrimSpace(getEnv("APP_MODE", "dev")))
+	if mode != "dev" && mode != "firebase" {
+		return nil, fmt.Errorf("APP_MODE tidak valid: %s (gunakan 'dev' atau 'firebase')", mode)
+	}
+
+	encKeyHex := strings.TrimSpace(os.Getenv("ENCRYPTION_KEY"))
+	var encKey []byte
+	if encKeyHex != "" {
+		decoded, err := hex.DecodeString(encKeyHex)
+		if err != nil || len(decoded) != 32 {
+			return nil, fmt.Errorf("ENCRYPTION_KEY harus berupa 64 karakter hex (32 byte untuk AES-256)")
+		}
+		encKey = decoded
+	} else if mode == "firebase" {
+		return nil, fmt.Errorf("ENCRYPTION_KEY wajib diisi saat APP_MODE=firebase")
+	} else {
+		sum := sha256.Sum256([]byte("ayfa-local-dev-encryption-key-change-in-production"))
+		encKey = sum[:]
+	}
+
+	sessionSecret := strings.TrimSpace(os.Getenv("PRIVATE_SESSION_SECRET"))
+	if sessionSecret == "" {
+		if mode == "firebase" {
+			return nil, fmt.Errorf("PRIVATE_SESSION_SECRET wajib diisi saat APP_MODE=firebase")
+		}
+		sessionSecret = "ayfa-local-dev-private-session-secret"
+	}
+
+	return &Config{
+		Port:                 getEnv("PORT", "8080"),
+		AppMode:              mode,
+		DataFile:             getEnv("DATA_FILE", "./data/ayfa-dev.json"),
+		CORSOrigin:           getEnv("CORS_ORIGIN", "http://localhost:5173"),
+		EncryptionKey:        encKey,
+		PrivateSessionSecret: sessionSecret,
+		FirebaseProjectID:    strings.TrimSpace(os.Getenv("FIREBASE_PROJECT_ID")),
+		GeminiAPIKey:         strings.TrimSpace(os.Getenv("GEMINI_API_KEY")),
+	}, nil
+}
+
+func getEnv(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}

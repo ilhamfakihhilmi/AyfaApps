@@ -1,0 +1,140 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isFamilyMember(familyId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/families/$(familyId)/members/$(request.auth.uid));
+    }
+
+    // Semua penulisan data wajib melewati Go API (/api/v1).
+    // Frontend hanya boleh membaca (read-only listener).
+
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+
+      match /private/{document=**} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+    }
+
+    match /families/{familyId} {
+      allow read: if isFamilyMember(familyId);
+      allow write: if false;
+
+      match /members/{memberId} {
+        allow read: if isFamilyMember(familyId);
+        allow write: if false;
+      }
+
+      match /invites/{inviteId} {
+        allow read: if isFamilyMember(familyId);
+        allow write: if false;
+      }
+
+      match /wallets/{docId} {
+        allow read: if isFamilyMember(familyId);
+        allow write: if false;
+      }
+
+      match /transactions/{docId} {
+        allow read: if isFamilyMember(familyId);
+        allow write: if false;
+      }
+
+      match /budgets/{docId} {
+        allow read: if isFamilyMember(familyId);
+        allow write: if false;
+      }
+
+      match /bills/{docId} {
+        allow read: if isFamilyMember(familyId);
+        allow write: if false;
+      }
+
+      match /debts/{docId} {
+        allow read: if isFamilyMember(familyId);
+        allow write: if false;
+      }
+
+      match /goals/{docId} {
+        allow read: if isFamilyMember(familyId);
+        allow write: if false;
+      }
+
+      match /assets/{docId} {
+        allow read: if isFamilyMember(familyId);
+        allow write: if false;
+      }
+
+      match /events/{docId} {
+        allow read: if isFamilyMember(familyId);
+        allow write: if false;
+      }
+
+      match /tasks/{docId} {
+        allow read: if isFamilyMember(familyId);
+        allow write: if false;
+      }
+
+      match /shoppingItems/{docId} {
+        allow read: if isFamilyMember(familyId);
+        allow write: if false;
+      }
+
+      match /links/{docId} {
+        allow read: if isFamilyMember(familyId);
+        allow write: if false;
+      }
+
+      match /vehicles/{docId} {
+        allow read: if isFamilyMember(familyId);
+        allow write: if false;
+      }
+
+      match /serviceLogs/{docId} {
+        allow read: if isFamilyMember(familyId);
+        allow write: if false;
+      }
+
+      match /homeAssets/{docId} {
+        allow read: if isFamilyMember(familyId);
+        allow write: if false;
+      }
+
+      match /journals/{docId} {
+        allow read: if isFamilyMember(familyId);
+        allow write: if false;
+      }
+
+      match /timeline/{docId} {
+        allow read: if isFamilyMember(familyId);
+        allow write: if false;
+      }
+
+      match /approvals/{docId} {
+        allow read: if isFamilyMember(familyId);
+        allow write: if false;
+      }
+
+      match /splits/{docId} {
+        allow read: if isFamilyMember(familyId);
+        allow write: if false;
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
