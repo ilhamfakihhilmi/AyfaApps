@@ -1,4 +1,4 @@
-import { StrictMode } from 'react';
+import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -12,7 +12,8 @@ import { KalenderPage } from './features/kalender/KalenderPage';
 import { MaintenancePage } from './features/maintenance/MaintenancePage';
 import { BerduaPage } from './features/berdua/BerduaPage';
 import { PraktisPage } from './features/praktis/PraktisPage';
-import { AyFaLogo } from './components/UI';
+import { SiKecilPage } from './features/sikecil/SiKecilPage';
+import { SplashLoader } from './components/SplashLoader';
 import './index.css';
 
 const queryClient = new QueryClient({
@@ -27,38 +28,41 @@ const queryClient = new QueryClient({
 
 function ProtectedRoutes() {
   const { user, family, bootLoading } = useApp();
+  const [minSplashDone, setMinSplashDone] = useState(false);
 
-  if (bootLoading) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-cream dark:bg-dark-bg gap-3">
-        <AyFaLogo size={52} />
-        <p className="text-sm font-semibold text-teal-deep dark:text-teal-200 animate-pulse">Memuat ruang keluarga AyFa...</p>
-      </div>
-    );
-  }
+  useEffect(() => {
+    const timer = setTimeout(() => setMinSplashDone(true), 1450);
+    return () => clearTimeout(timer);
+  }, []);
 
-  if (!user || !family) {
-    return (
-      <Routes>
-        <Route path="*" element={<OnboardingPage />} />
-      </Routes>
-    );
-  }
+  const showSplash = bootLoading || !minSplashDone;
 
   return (
-    <Routes>
-      <Route element={<AppShell />}>
-        <Route path="/" element={<BerandaPage />} />
-        <Route path="/keuangan" element={<KeuanganPage />} />
-        <Route path="/goal" element={<GoalPage />} />
-        <Route path="/kalender" element={<KalenderPage />} />
-        <Route path="/maintenance" element={<MaintenancePage />} />
-        <Route path="/berdua" element={<BerduaPage />} />
-        <Route path="/praktis" element={<PraktisPage />} />
-        <Route path="/onboarding" element={<OnboardingPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Route>
-    </Routes>
+    <>
+      {!bootLoading && (
+        !user || !family ? (
+          <Routes>
+            <Route path="*" element={<OnboardingPage />} />
+          </Routes>
+        ) : (
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route path="/" element={<BerandaPage />} />
+              <Route path="/keuangan" element={<KeuanganPage />} />
+              <Route path="/goal" element={<GoalPage />} />
+              <Route path="/kalender" element={<KalenderPage />} />
+              <Route path="/maintenance" element={<MaintenancePage />} />
+              <Route path="/berdua" element={<BerduaPage />} />
+              <Route path="/si-kecil" element={<SiKecilPage />} />
+              <Route path="/praktis" element={<PraktisPage />} />
+              <Route path="/onboarding" element={<OnboardingPage />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Route>
+          </Routes>
+        )
+      )}
+      <SplashLoader visible={showSplash} />
+    </>
   );
 }
 

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Search, Trash2, WifiOff } from 'lucide-react';
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Mic, Plus, Search, Trash2, WifiOff } from 'lucide-react';
 import { useApp } from '../../app/AppContext';
 import { api } from '../../lib/api';
 import { formatDate, formatRupiah } from '../../lib/format';
@@ -8,7 +8,7 @@ import { getOfflineQueue } from '../../lib/offlineQueue';
 import { Badge, Button, Card, EmptyState, ErrorState, Skeleton } from '../../components/UI';
 
 export function TransactionsTab() {
-  const { familyId, toast, offlineCount, setQuickAddOpen } = useApp();
+  const { familyId, toast, confirm, offlineCount, openQuickAdd } = useApp();
   const queryClient = useQueryClient();
   const [book, setBook] = useState('all');
   const [type, setType] = useState('all');
@@ -24,6 +24,11 @@ export function TransactionsTab() {
   const offlineQueue = offlineCount > 0 ? getOfflineQueue() : [];
 
   const handleDelete = async (id) => {
+    const ok = await confirm({
+      title: 'Hapus Transaksi?',
+      message: 'Transaksi akan dipindahkan ke Sampah dan saldo wallet akan disesuaikan kembali.',
+    });
+    if (!ok) return;
     try {
       await api.del(`/families/${familyId}/transactions/${id}`);
       toast('Transaksi dipindahkan ke sampah & saldo dikembalikan.', 'info');
@@ -38,6 +43,16 @@ export function TransactionsTab() {
 
   return (
     <div className="space-y-3">
+      {/* Quick Add Actions */}
+      <div className="grid grid-cols-2 gap-2">
+        <Button onClick={() => openQuickAdd({ voice: false })} className="text-xs">
+          <Plus className="w-4 h-4" /> Catat Cepat
+        </Button>
+        <Button variant="soft" onClick={() => openQuickAdd({ voice: true })} className="text-xs">
+          <Mic className="w-4 h-4" /> Catat Suara
+        </Button>
+      </div>
+
       {/* Book Switcher */}
       <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-white dark:bg-dark-card border border-slate-200/70 dark:border-dark-border">
         {[
@@ -108,7 +123,7 @@ export function TransactionsTab() {
           icon={ArrowLeftRight}
           title="Belum ada transaksi"
           description="Catat pemasukan, pengeluaran, atau transfer antar-wallet."
-          action={<Button onClick={() => setQuickAddOpen(true)}>Catat Sekarang</Button>}
+          action={<Button onClick={() => openQuickAdd({ voice: false })}>Catat Sekarang</Button>}
         />
       ) : (
         <Card className="divide-y divide-slate-100 dark:divide-dark-border overflow-hidden">

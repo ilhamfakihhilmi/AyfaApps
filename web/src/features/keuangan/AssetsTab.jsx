@@ -9,7 +9,7 @@ import { BottomSheet } from '../../components/BottomSheet';
 import { Input, MoneyInput, Select } from '../../components/FormFields';
 
 export function AssetsTab() {
-  const { familyId, toast } = useApp();
+  const { familyId, toast, confirm } = useApp();
   const queryClient = useQueryClient();
   const month = currentMonthKey();
   const [open, setOpen] = useState(false);
@@ -46,6 +46,11 @@ export function AssetsTab() {
   };
 
   const handleDelete = async (id) => {
+    const ok = await confirm({
+      title: 'Hapus Aset / Investasi?',
+      message: 'Data aset ini akan dipindahkan ke Sampah.',
+    });
+    if (!ok) return;
     try {
       await api.del(`/families/${familyId}/assets/${id}`);
       toast('Aset dipindahkan ke sampah.', 'info');

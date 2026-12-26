@@ -131,6 +131,49 @@ service cloud.firestore {
         allow read: if isFamilyMember(familyId);
         allow write: if false;
       }
+
+      // Modul Si Kecil: profil anak & seluruh subkoleksi bersifat privat per keluarga
+      match /children/{childId} {
+        allow read: if isFamilyMember(familyId);
+        allow write: if false;
+
+        match /pregnancyVisits/{docId} {
+          allow read: if isFamilyMember(familyId);
+          allow write: if false;
+        }
+        match /activities/{docId} {
+          allow read: if isFamilyMember(familyId);
+          allow write: if false;
+        }
+        match /milkStock/{docId} {
+          allow read: if isFamilyMember(familyId);
+          allow write: if false;
+        }
+        match /growth/{docId} {
+          allow read: if isFamilyMember(familyId);
+          allow write: if false;
+        }
+        match /immunizations/{docId} {
+          allow read: if isFamilyMember(familyId);
+          allow write: if false;
+        }
+        match /meals/{docId} {
+          allow read: if isFamilyMember(familyId);
+          allow write: if false;
+        }
+        match /milestones/{docId} {
+          allow read: if isFamilyMember(familyId);
+          allow write: if false;
+        }
+        match /healthRecords/{docId} {
+          allow read: if isFamilyMember(familyId);
+          allow write: if false;
+        }
+        match /documents/{docId} {
+          allow read: if isFamilyMember(familyId);
+          allow write: if false;
+        }
+      }
     }
 
     match /{document=**} {

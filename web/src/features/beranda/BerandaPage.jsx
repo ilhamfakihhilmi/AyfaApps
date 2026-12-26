@@ -5,12 +5,10 @@ import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
+  Baby,
   CalendarClock,
   Camera,
-  ChevronDown,
   ChevronRight,
-  ChevronUp,
-  Info,
   ReceiptText,
   Sparkles,
   Target,
@@ -18,16 +16,17 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../app/AppContext';
 import { api } from '../../lib/api';
-import { currentMonthKey, formatDate, formatMonthLabel, formatRupiah } from '../../lib/format';
+import { currentMonthKey, formatDate, formatRupiah } from '../../lib/format';
 import { Badge, Button, Card, EmptyState, ErrorState, PageSkeleton, SectionTitle } from '../../components/UI';
 import { BottomSheet } from '../../components/BottomSheet';
 import { Select } from '../../components/FormFields';
+import { HomeHeroCard } from './HomeHeroCard';
+import { computeChildAgeLabel, computePregnancyStats } from '../sikecil/siKecilUtils';
 
 export function BerandaPage() {
   const { familyId, simpleMode, toast } = useApp();
   const queryClient = useQueryClient();
   const month = currentMonthKey();
-  const [showFormula, setShowFormula] = useState(false);
   const [payingBill, setPayingBill] = useState(null);
   const [payWalletId, setPayWalletId] = useState('');
   const [paying, setPaying] = useState(false);
@@ -41,6 +40,12 @@ export function BerandaPage() {
   const { data: wallets = [] } = useQuery({
     queryKey: ['wallets', familyId],
     queryFn: () => api.get(`/families/${familyId}/wallets`),
+    enabled: Boolean(familyId),
+  });
+
+  const { data: children = [] } = useQuery({
+    queryKey: ['children', familyId],
+    queryFn: () => api.get(`/families/${familyId}/children`),
     enabled: Boolean(familyId),
   });
 
@@ -68,68 +73,10 @@ export function BerandaPage() {
   if (isError) return <ErrorState message={error?.message} onRetry={refetch} />;
   if (!dash) return null;
 
-  const freeCashNegative = dash.freeCash < 0;
-
   return (
     <div className="space-y-5">
-      {/* Hero Card: Total Saldo & Uang Bebas */}
-      <div className="rounded-3xl bg-gradient-to-br from-teal-deep via-[#145d6f] to-[#0b3945] text-white p-5 shadow-soft relative overflow-hidden">
-        <div className="absolute -right-10 -top-10 w-36 h-36 rounded-full bg-coral/20 blur-2xl pointer-events-none" />
-        <div className="relative space-y-4">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <p className="text-xs font-medium text-teal-100/90">Total Saldo Semua Wallet</p>
-              <p className="text-2xl sm:text-3xl font-extrabold tracking-tight mt-0.5">
-                {formatRupiah(dash.totalBalance)}
-              </p>
-            </div>
-            <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-white/15 backdrop-blur-sm">
-              {formatMonthLabel(dash.month)}
-            </span>
-          </div>
-
-          <div className="rounded-2xl bg-white/10 backdrop-blur-sm border border-white/15 p-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <p className="text-[11px] font-semibold text-teal-100 flex items-center gap-1">
-                  Uang Bebas Bulan Ini
-                  <Info className="w-3.5 h-3.5 opacity-80" />
-                </p>
-                <p className={`text-xl font-extrabold mt-0.5 ${freeCashNegative ? 'text-amber-300' : 'text-emerald-200'}`}>
-                  {formatRupiah(dash.freeCash)}
-                </p>
-              </div>
-              <button
-                onClick={() => setShowFormula((v) => !v)}
-                className="min-h-[38px] px-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-[11px] font-bold flex items-center gap-1"
-              >
-                Rincian {showFormula ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-              </button>
-            </div>
-
-            {showFormula && (
-              <div className="mt-3 pt-3 border-t border-white/15 space-y-1.5 text-xs">
-                <div className="flex justify-between text-teal-100">
-                  <span>Saldo Likuid</span>
-                  <span className="font-semibold text-white">{formatRupiah(dash.liquidBalance)}</span>
-                </div>
-                <div className="flex justify-between text-teal-100">
-                  <span>Tagihan Belum Dibayar</span>
-                  <span className="font-semibold text-rose-200">- {formatRupiah(dash.unpaidBills)}</span>
-                </div>
-                <div className="flex justify-between text-teal-100">
-                  <span>Cicilan Bulan Ini</span>
-                  <span className="font-semibold text-rose-200">- {formatRupiah(dash.unpaidInstallments)}</span>
-                </div>
-                <div className="flex justify-between text-teal-100">
-                  <span>Sisa Alokasi Tabungan</span>
-                  <span className="font-semibold text-rose-200">- {formatRupiah(dash.remainingSavingsAllocation)}</span>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
+      {/* Customizable Hero Card: Photo, Weather & Chosen Financial Widgets */}
+      <HomeHeroCard dash={dash} />
 
       {/* Shortcuts */}
       <div className="grid grid-cols-4 gap-2">
@@ -151,6 +98,56 @@ export function BerandaPage() {
           </Link>
         ))}
       </div>
+
+      {/* Si Kecil Card */}
+      <Link to="/si-kecil" className="block">
+        <Card className="p-4 bg-gradient-to-r from-coral-soft/75 via-white to-teal-soft/65 dark:from-coral/15 dark:via-dark-card dark:to-teal-deep/30 border-coral/25 hover:border-coral/50 transition-colors">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="w-11 h-11 rounded-2xl bg-coral text-white flex items-center justify-center shrink-0 shadow-sm">
+                <Baby className="w-6 h-6" />
+              </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <p className="text-sm font-extrabold text-slate-900 dark:text-slate-100">Si Kecil</p>
+                  <Badge tone="coral">{children.length > 0 ? `${children.length} anak` : 'Baru'}</Badge>
+                </div>
+                {children.length === 0 ? (
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate mt-0.5">
+                    Pantau kehamilan, jadwal kontrol, checklist & ide nama bersama
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5 mt-1">
+                    {children.slice(0, 2).map((ch) => {
+                      const stats = ch.mode === 'pregnancy' ? computePregnancyStats(ch.pregnancy) : null;
+                      const summary =
+                        ch.mode === 'pregnancy'
+                          ? stats?.weeks !== null
+                            ? `${stats.weeks} mgg ${stats.days} hr`
+                            : 'Kehamilan'
+                          : computeChildAgeLabel(ch.birthDate);
+                      return (
+                        <span
+                          key={ch.id}
+                          className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/85 dark:bg-dark-bg/80 text-teal-deep dark:text-teal-200 border border-slate-200/60 dark:border-dark-border"
+                        >
+                          {ch.nickname || ch.name} • {summary}
+                        </span>
+                      );
+                    })}
+                    {children.length > 2 && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/80 dark:bg-dark-bg/70 text-slate-600 dark:text-slate-300">
+                        +{children.length - 2} lagi
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+            <ChevronRight className="w-5 h-5 text-teal-deep dark:text-teal-300 shrink-0" />
+          </div>
+        </Card>
+      </Link>
 
       {/* Ringkasan Bulan Ini */}
       <section>

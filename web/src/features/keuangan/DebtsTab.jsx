@@ -18,7 +18,7 @@ const KIND_LABELS = {
 };
 
 export function DebtsTab() {
-  const { familyId, toast } = useApp();
+  const { familyId, toast, confirm } = useApp();
   const queryClient = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
   const [paying, setPaying] = useState(null);
@@ -78,6 +78,11 @@ export function DebtsTab() {
   };
 
   const handleDelete = async (id) => {
+    const ok = await confirm({
+      title: 'Hapus Catatan Utang/Cicilan?',
+      message: 'Catatan utang/cicilan akan dipindahkan ke Sampah.',
+    });
+    if (!ok) return;
     try {
       await api.del(`/families/${familyId}/debts/${id}`);
       toast('Catatan dipindahkan ke sampah.', 'info');

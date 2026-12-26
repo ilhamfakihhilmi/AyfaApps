@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -9,19 +9,25 @@ import {
   Download,
   FileSpreadsheet,
   LogOut,
+  Mic,
+  MicOff,
   RotateCcw,
   Search,
   Send,
+  Share2,
   Smartphone,
   Sparkles,
   Trash2,
   Upload,
   UserPlus,
+  Users,
 } from 'lucide-react';
 import { useApp } from '../../app/AppContext';
 import { api } from '../../lib/api';
 import { requestPushNotificationPermission } from '../../lib/firebase';
-import { formatDate, formatRupiah } from '../../lib/format';
+import { formatDate, formatRupiah, todayKey } from '../../lib/format';
+import { consumeSharedReceipt, extractTextWithOCR } from '../../lib/shareTarget';
+import { createSpeechSession } from '../../lib/voiceTx';
 import { Badge, Button, Card, EmptyState, Skeleton } from '../../components/UI';
 import { Input, MoneyInput, Select } from '../../components/FormFields';
 
@@ -38,7 +44,7 @@ export function PraktisPage() {
   const [params, setParams] = useSearchParams();
   const initial = TABS.some((t) => t.id === params.get('tab')) ? params.get('tab') : 'ai';
   const [active, setActive] = useState(initial);
-  const { family, familyId, user, theme, toggleTheme, simpleMode, toggleSimpleMode, refreshMe, logout, toast } = useApp();
+  const { family, familyId, user, aiVisionEnabled, theme, toggleTheme, simpleMode, toggleSimpleMode, refreshMe, setAccountSheetOpen, logout, toast } = useApp();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
@@ -64,6 +70,39 @@ export function PraktisPage() {
   const [chatInput, setChatInput] = useState('');
   const [chatBusy, setChatBusy] = useState(false);
   const [aiDraft, setAiDraft] = useState(null);
+  const [chatListening, setChatListening] = useState(false);
+  const chatSpeechRef = useRef(null);
+
+  useEffect(() => () => chatSpeechRef.current?.abort(), []);
+
+  const toggleChatVoice = () => {
+    if (chatListening) {
+      chatSpeechRef.current?.stop();
+      return;
+    }
+    const session = createSpeechSession({
+      lang: 'id-ID',
+      onInterim: (txt) => setChatInput(txt),
+      onFinal: (txt) => setChatInput(txt),
+      onError: (msg) => {
+        toast(msg, 'error');
+        setChatListening(false);
+      },
+      onEnd: () => {
+        setChatListening(false);
+        chatSpeechRef.current = null;
+      },
+    });
+    if (!session) return;
+    chatSpeechRef.current = session;
+    try {
+      session.start();
+      setChatListening(true);
+    } catch {
+      setChatListening(false);
+      toast('Gagal memulai mikrofon.', 'error');
+    }
+  };
 
   const sendChat = async (e) => {
     e.preventDefault();
@@ -84,49 +123,127 @@ export function PraktisPage() {
   };
 
   const confirmDraft = async (draft, clearFn) => {
+    const amount = Math.trunc(Number(draft.amount) || 0);
+    if (amount <= 0) {
+      toast('Nominal transaksi harus lebih dari 0.', 'error');
+      return;
+    }
+    const walletId = draft.walletId || wallets[0]?.id;
+    if (!walletId) {
+      toast('Pilih wallet terlebih dahulu.', 'error');
+      return;
+    }
+    if (draft.type === 'transfer' && (!draft.toWalletId || draft.toWalletId === walletId)) {
+      toast('Pilih wallet tujuan yang berbeda dari wallet sumber.', 'error');
+      return;
+    }
     try {
       await api.post(`/families/${familyId}/transactions`, {
         type: draft.type,
-        book: draft.book,
-        walletId: draft.walletId || wallets[0]?.id,
-        toWalletId: draft.toWalletId || '',
-        category: draft.category,
-        allocationGroup: draft.allocationGroup,
-        amount: draft.amount,
-        note: draft.note,
-        date: draft.date,
+        book: draft.type === 'transfer' ? 'keluarga' : draft.book || 'keluarga',
+        walletId,
+        toWalletId: draft.type === 'transfer' ? draft.toWalletId : '',
+        category: draft.category || (draft.type === 'transfer' ? 'Transfer' : 'Belanja Bulanan'),
+        allocationGroup: draft.allocationGroup || (draft.type === 'transfer' ? 'savings' : 'needs'),
+        amount,
+        note: (draft.note || '').trim(),
+        date: draft.date || todayKey(),
       });
       toast('Transaksi dikonfirmasi & berhasil disimpan!', 'success');
       clearFn(null);
       queryClient.invalidateQueries({ queryKey: ['dashboard', familyId] });
       queryClient.invalidateQueries({ queryKey: ['transactions', familyId] });
       queryClient.invalidateQueries({ queryKey: ['wallets', familyId] });
+      queryClient.invalidateQueries({ queryKey: ['reports', familyId] });
     } catch (err) {
       toast(err.message, 'error');
     }
   };
 
-  // --- Scan Struk (supports Web Share Target query params) ---
+  // --- Scan Struk / Share Target Bukti Transfer m-Banking ---
   const [scanHint, setScanHint] = useState(() => params.get('shared_text') || params.get('shared_title') || '');
   const [scanFile, setScanFile] = useState(null);
+  const [scanPreviewUrl, setScanPreviewUrl] = useState('');
   const [scanDraft, setScanDraft] = useState(null);
   const [scanBusy, setScanBusy] = useState(false);
+  const [scanStatus, setScanStatus] = useState('');
+  const sharedHandledRef = useRef(false);
+
+  useEffect(() => {
+    if (!scanFile) {
+      setScanPreviewUrl('');
+      return undefined;
+    }
+    const url = URL.createObjectURL(scanFile);
+    setScanPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [scanFile]);
+
+  const runScan = useCallback(
+    async (fileToScan, hintToUse) => {
+      if (!familyId) return;
+      setScanBusy(true);
+      setScanStatus('');
+      try {
+        let ocrText = '';
+        if (fileToScan && !aiVisionEnabled) {
+          setScanStatus('Membaca teks bukti transfer (0%)...');
+          try {
+            ocrText = await extractTextWithOCR(fileToScan, (pct) => {
+              setScanStatus(`Membaca teks bukti transfer (${pct}%)...`);
+            });
+          } catch {
+            // Lanjut kirim ke server bila OCR lokal gagal
+          }
+        } else if (fileToScan && aiVisionEnabled) {
+          setScanStatus('Menganalisis bukti dengan Gemini Vision...');
+        }
+
+        setScanStatus('Menyiapkan draf transaksi...');
+        const fd = new FormData();
+        if (fileToScan) fd.append('file', fileToScan);
+        fd.append('textHint', hintToUse || '');
+        if (ocrText) fd.append('ocrText', ocrText);
+
+        const res = await api.upload(`/families/${familyId}/tools/scan-receipt`, fd);
+        setScanDraft(res.draftTransaction);
+        toast(res.message, res.draftTransaction?.amount > 0 ? 'success' : 'info');
+      } catch (err) {
+        toast(err.message, 'error');
+      } finally {
+        setScanBusy(false);
+        setScanStatus('');
+      }
+    },
+    [familyId, aiVisionEnabled, toast]
+  );
+
+  // Tangkap gambar / teks yang di-share dari m-banking (Android Web Share Target)
+  const isSharedRedirect = params.get('shared') === '1';
+  useEffect(() => {
+    if (!familyId || sharedHandledRef.current) return;
+    if (!isSharedRedirect && active !== 'scan') return;
+
+    let cancelled = false;
+    (async () => {
+      const shared = await consumeSharedReceipt();
+      if (!shared || cancelled) return;
+      sharedHandledRef.current = true;
+      setActive('scan');
+      const hint = [shared.title, shared.text].filter(Boolean).join(' ').trim();
+      if (shared.file) setScanFile(shared.file);
+      if (hint) setScanHint(hint);
+      setParams({ tab: 'scan' }, { replace: true });
+      await runScan(shared.file, hint);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [familyId, isSharedRedirect, active, setParams, runScan]);
 
   const handleScan = async (e) => {
     e.preventDefault();
-    setScanBusy(true);
-    try {
-      const fd = new FormData();
-      if (scanFile) fd.append('file', scanFile);
-      fd.append('textHint', scanHint);
-      const res = await api.upload(`/families/${familyId}/tools/scan-receipt`, fd);
-      setScanDraft(res.draftTransaction);
-      toast(res.message, 'info');
-    } catch (err) {
-      toast(err.message, 'error');
-    } finally {
-      setScanBusy(false);
-    }
+    await runScan(scanFile, scanHint);
   };
 
   // --- Import / Export / Sheets ---
@@ -306,6 +423,18 @@ export function PraktisPage() {
           )}
 
           <form onSubmit={sendChat} className="flex gap-2">
+            <button
+              type="button"
+              onClick={toggleChatVoice}
+              aria-label="Dikte suara"
+              className={`min-h-[46px] min-w-[46px] rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                chatListening
+                  ? 'bg-rose-600 text-white animate-pulse'
+                  : 'bg-teal-soft dark:bg-teal-deep/40 text-teal-deep dark:text-teal-200'
+              }`}
+            >
+              {chatListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            </button>
             <input
               value={chatInput}
               onChange={(e) => setChatInput(e.target.value)}
@@ -319,46 +448,130 @@ export function PraktisPage() {
         </div>
       )}
 
-      {/* Scan Struk */}
+      {/* Scan Struk / Bukti Transfer */}
       {active === 'scan' && (
         <div className="space-y-3">
           <Card className="p-4 space-y-3">
-            <div className="flex items-center gap-2">
-              <Camera className="w-5 h-5 text-coral" />
-              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Scan Struk Belanja</h3>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Camera className="w-5 h-5 text-coral" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Scan Struk / Bukti Transfer</h3>
+              </div>
+              <Badge tone={aiVisionEnabled ? 'teal' : 'slate'}>
+                {aiVisionEnabled ? 'Gemini Vision' : 'OCR Lokal'}
+              </Badge>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Unggah foto struk untuk menyiapkan draf transaksi otomatis. Hasil scan selalu wajib kamu konfirmasi sebelum disimpan.
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              Unggah foto struk atau screenshot bukti transfer m-banking untuk dibaca otomatis menjadi draf transaksi. Semua draf selalu wajib kamu konfirmasi sebelum disimpan.
               <br />
-              <span className="font-semibold text-teal-deep dark:text-teal-300">Catatan iOS:</span> Gunakan unggah manual foto struk di bawah ini (Web Share Target tidak didukung penuh di Safari iOS).
+              <span className="font-semibold text-teal-deep dark:text-teal-300">Android:</span> Bisa langsung tekan <strong>Bagikan (Share)</strong> dari aplikasi m-banking lalu pilih <strong>AyFa</strong>.
+              <br />
+              <span className="font-semibold text-teal-deep dark:text-teal-300">iPhone (iOS):</span> Safari belum mendukung menu Share untuk PWA, silakan unggah manual screenshot bukti transfer di bawah ini (OCR otomatis tetap berjalan).
             </p>
             <form onSubmit={handleScan} className="space-y-3">
-              <label className="flex flex-col items-center justify-center min-h-[100px] rounded-2xl border-2 border-dashed border-slate-300 dark:border-dark-border cursor-pointer hover:border-teal-deep p-4 text-center">
-                <Upload className="w-6 h-6 text-teal-deep dark:text-teal-300 mb-1" />
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  {scanFile ? scanFile.name : 'Pilih foto struk / ambil dari kamera'}
-                </span>
+              <label className="flex flex-col items-center justify-center min-h-[110px] rounded-2xl border-2 border-dashed border-slate-300 dark:border-dark-border cursor-pointer hover:border-teal-deep p-3 text-center overflow-hidden">
+                {scanPreviewUrl ? (
+                  <div className="w-full space-y-2">
+                    <img src={scanPreviewUrl} alt="Pratinjau bukti" className="max-h-48 mx-auto rounded-xl object-contain" />
+                    <span className="block text-[11px] font-semibold text-teal-deep dark:text-teal-300 truncate">{scanFile?.name}</span>
+                  </div>
+                ) : (
+                  <>
+                    <Upload className="w-6 h-6 text-teal-deep dark:text-teal-300 mb-1" />
+                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Pilih screenshot bukti transfer / foto struk
+                    </span>
+                  </>
+                )}
                 <input type="file" accept="image/*" className="hidden" onChange={(e) => setScanFile(e.target.files?.[0] || null)} />
               </label>
               <Input
                 label="Teks / Petunjuk Nominal (Opsional)"
-                placeholder="Contoh: Indomaret 125rb"
+                placeholder="Contoh: Transfer BCA 175rb ke Bu Siti"
                 value={scanHint}
                 onChange={(e) => setScanHint(e.target.value)}
               />
               <Button type="submit" disabled={scanBusy} className="w-full">
-                {scanBusy ? 'Membaca struk...' : 'Baca Struk & Siapkan Draf'}
+                {scanBusy ? scanStatus || 'Membaca bukti...' : 'Baca Bukti & Siapkan Draf'}
               </Button>
             </form>
           </Card>
 
           {scanDraft && (
             <Card className="p-4 border-coral/50 bg-coral-soft/40 dark:bg-coral/10 space-y-3">
-              <p className="text-xs font-bold text-coral-dark dark:text-coral">Konfirmasi Hasil Scan (Belum Tersimpan)</p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-coral-dark dark:text-coral">Konfirmasi Hasil Scan (Belum Tersimpan)</p>
+                <Badge tone={scanDraft.extractionSource === 'gemini' || scanDraft.extractionSource === 'ocr' ? 'teal' : 'amber'}>
+                  {scanDraft.extractionSource === 'gemini'
+                    ? 'Gemini Vision'
+                    : scanDraft.extractionSource === 'ocr'
+                      ? 'OCR Otomatis'
+                      : scanDraft.extractionSource === 'hint'
+                        ? 'Dari Petunjuk'
+                        : 'Isi Manual'}
+                </Badge>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-white/80 dark:bg-dark-bg">
+                {[
+                  { id: 'expense', label: 'Keluar' },
+                  { id: 'income', label: 'Masuk' },
+                  { id: 'transfer', label: 'Transfer' },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() =>
+                      setScanDraft((d) => ({
+                        ...d,
+                        type: t.id,
+                        category: t.id === 'transfer' ? 'Transfer' : t.id === 'income' ? 'Pemasukan Lainnya' : d.category === 'Transfer' ? 'Belanja Bulanan' : d.category,
+                        allocationGroup: t.id === 'transfer' ? 'savings' : d.allocationGroup || 'needs',
+                        toWalletId:
+                          t.id === 'transfer'
+                            ? d.toWalletId && d.toWalletId !== d.walletId
+                              ? d.toWalletId
+                              : wallets.find((w) => w.id !== d.walletId)?.id || ''
+                            : '',
+                      }))
+                    }
+                    className={`min-h-[36px] rounded-lg text-xs font-bold ${
+                      scanDraft.type === t.id ? 'bg-teal-deep text-white' : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
               <MoneyInput label="Nominal" value={scanDraft.amount} onChange={(v) => setScanDraft({ ...scanDraft, amount: v })} />
               <div className="grid grid-cols-2 gap-2">
+                <Select
+                  label={scanDraft.type === 'transfer' ? 'Dari Wallet' : 'Wallet'}
+                  value={scanDraft.walletId}
+                  onChange={(e) => setScanDraft({ ...scanDraft, walletId: e.target.value })}
+                  options={wallets.map((w) => ({ value: w.id, label: w.name }))}
+                />
+                {scanDraft.type === 'transfer' ? (
+                  <Select
+                    label="Ke Wallet"
+                    value={scanDraft.toWalletId || ''}
+                    onChange={(e) => setScanDraft({ ...scanDraft, toWalletId: e.target.value })}
+                    options={wallets.map((w) => ({ value: w.id, label: w.name }))}
+                  />
+                ) : (
+                  <Select
+                    label="Buku"
+                    value={scanDraft.book || 'keluarga'}
+                    onChange={(e) => setScanDraft({ ...scanDraft, book: e.target.value })}
+                    options={[
+                      { value: 'keluarga', label: 'Buku Keluarga' },
+                      { value: 'usaha', label: 'Buku Usaha' },
+                    ]}
+                  />
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <Input label="Tanggal" type="date" value={scanDraft.date || todayKey()} onChange={(e) => setScanDraft({ ...scanDraft, date: e.target.value })} />
                 <Input label="Kategori" value={scanDraft.category} onChange={(e) => setScanDraft({ ...scanDraft, category: e.target.value })} />
-                <Select label="Wallet" value={scanDraft.walletId} onChange={(e) => setScanDraft({ ...scanDraft, walletId: e.target.value })} options={wallets.map((w) => ({ value: w.id, label: w.name }))} />
               </div>
               <Input label="Catatan" value={scanDraft.note} onChange={(e) => setScanDraft({ ...scanDraft, note: e.target.value })} />
               <div className="grid grid-cols-2 gap-2">
@@ -522,18 +735,54 @@ export function PraktisPage() {
           </Card>
 
           <Card className="p-4 space-y-3">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Undang Pasangan</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Undang Pasangan &amp; Anggota</h3>
+              <button
+                type="button"
+                onClick={() => setAccountSheetOpen(true)}
+                className="text-xs font-bold text-teal-deep dark:text-teal-300 flex items-center gap-1"
+              >
+                <Users className="w-3.5 h-3.5" /> Kelola
+              </button>
+            </div>
             {invite ? (
               <div className="rounded-xl bg-teal-soft dark:bg-teal-deep/40 p-3 text-center space-y-2">
-                <p className="text-lg font-extrabold tracking-widest text-teal-deep dark:text-white">{invite.code}</p>
-                <Button variant="soft" className="w-full text-xs" onClick={() => { navigator.clipboard?.writeText(invite.code); toast('Kode disalin!', 'success'); }}>
-                  <Copy className="w-4 h-4" /> Salin Kode
-                </Button>
+                <p className="text-lg font-extrabold font-mono tracking-widest text-teal-deep dark:text-white">{invite.code}</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <Button
+                    variant="coral"
+                    className="text-xs"
+                    onClick={async () => {
+                      const link = `${window.location.origin}/?invite=${encodeURIComponent(invite.code)}`;
+                      const text = `Yuk gabung ke "${family?.name || 'AyFa'}" di AyFa!\nLink: ${link}\nKode: ${invite.code}`;
+                      if (navigator.share) {
+                        try {
+                          await navigator.share({ title: `Undangan ${family?.name || 'AyFa'}`, text, url: link });
+                          return;
+                        } catch (err) {
+                          if (err?.name === 'AbortError') return;
+                        }
+                      }
+                      navigator.clipboard?.writeText(text);
+                      toast('Link & pesan undangan disalin!', 'success');
+                    }}
+                  >
+                    <Share2 className="w-4 h-4" /> Bagikan Link
+                  </Button>
+                  <Button variant="soft" className="text-xs" onClick={() => { navigator.clipboard?.writeText(invite.code); toast('Kode disalin!', 'success'); }}>
+                    <Copy className="w-4 h-4" /> Salin Kode
+                  </Button>
+                </div>
               </div>
             ) : (
-              <Button variant="soft" onClick={makeInvite} className="w-full text-xs">
-                <UserPlus className="w-4 h-4" /> Buat Kode Undangan
-              </Button>
+              <div className="grid grid-cols-2 gap-2">
+                <Button variant="soft" onClick={makeInvite} className="text-xs">
+                  <UserPlus className="w-4 h-4" /> Buat Kode
+                </Button>
+                <Button onClick={() => setAccountSheetOpen(true)} className="text-xs">
+                  <Users className="w-4 h-4" /> Akun &amp; Anggota
+                </Button>
+              </div>
             )}
           </Card>
 
@@ -560,14 +809,21 @@ export function PraktisPage() {
             </p>
           </Card>
 
-          <Card className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-bold text-slate-900 dark:text-slate-100">{user?.displayName} ({user?.role})</p>
-              <p className="text-[11px] text-slate-500">{user?.email}</p>
+          <Card className="p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">{user?.displayName} ({user?.role})</p>
+                <p className="text-[11px] text-slate-500 truncate">{user?.email}</p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button variant="soft" onClick={() => setAccountSheetOpen(true)} className="text-xs px-3">
+                  Ganti
+                </Button>
+                <Button variant="danger" onClick={logout} className="text-xs px-3">
+                  <LogOut className="w-4 h-4" /> Keluar
+                </Button>
+              </div>
             </div>
-            <Button variant="danger" onClick={logout} className="text-xs px-3">
-              <LogOut className="w-4 h-4" /> Keluar
-            </Button>
           </Card>
         </div>
       )}

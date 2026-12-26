@@ -93,6 +93,26 @@ func VerifyPIN(hash, pin string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(pin)) == nil
 }
 
+// HashPassword hashes a user account password (minimum 6 characters) using bcrypt.
+func HashPassword(password string) (string, error) {
+	if len(strings.TrimSpace(password)) < 6 {
+		return "", errors.New("kata sandi minimal 6 karakter")
+	}
+	hashed, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return "", err
+	}
+	return string(hashed), nil
+}
+
+// VerifyPassword compares a bcrypt password hash with a plaintext password.
+func VerifyPassword(hash, password string) bool {
+	if hash == "" || password == "" {
+		return false
+	}
+	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
+}
+
 // SignPrivateSession issues an HMAC-SHA256 signed session token scoped strictly to uid.
 func SignPrivateSession(secret, uid string, ttl time.Duration) string {
 	exp := time.Now().Add(ttl).Unix()

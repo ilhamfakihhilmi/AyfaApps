@@ -10,7 +10,7 @@ import { BottomSheet } from '../../components/BottomSheet';
 import { Input, MoneyInput, Select } from '../../components/FormFields';
 
 export function BudgetsTab() {
-  const { familyId, toast } = useApp();
+  const { familyId, toast, confirm } = useApp();
   const queryClient = useQueryClient();
   const month = currentMonthKey();
   const [open, setOpen] = useState(false);
@@ -37,6 +37,11 @@ export function BudgetsTab() {
   };
 
   const handleDelete = async (id) => {
+    const ok = await confirm({
+      title: 'Hapus Anggaran?',
+      message: 'Batas anggaran untuk kategori ini akan dihapus.',
+    });
+    if (!ok) return;
     try {
       await api.del(`/families/${familyId}/budgets/${id}`);
       toast('Anggaran dihapus.', 'info');

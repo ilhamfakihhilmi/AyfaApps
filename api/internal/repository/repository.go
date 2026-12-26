@@ -100,6 +100,36 @@ type Store interface {
 	GetSplit(ctx context.Context, familyID, id string) (*domain.SplitExpense, error)
 	SaveSplit(ctx context.Context, familyID string, s *domain.SplitExpense, actor *domain.Member, action string) error
 
+	// Si Kecil (Tahap 1: Children & Pregnancy Visits)
+	ListChildren(ctx context.Context, familyID string, includeDeleted bool) ([]domain.Child, error)
+	GetChild(ctx context.Context, familyID, childID string) (*domain.Child, error)
+	SaveChild(ctx context.Context, familyID string, ch *domain.Child, actor *domain.Member, action string) error
+	ListPregnancyVisits(ctx context.Context, familyID, childID string, includeDeleted bool) ([]domain.PregnancyVisit, error)
+	SavePregnancyVisit(ctx context.Context, familyID, childID string, v *domain.PregnancyVisit, actor *domain.Member, action string) error
+
+	// Si Kecil (Tahap 2: Activities & ASIP Stock FIFO)
+	ListChildActivities(ctx context.Context, familyID, childID string, includeDeleted bool) ([]domain.ChildActivity, error)
+	FindChildActivityByClientEventID(ctx context.Context, familyID, childID, clientEventID string) (*domain.ChildActivity, error)
+	SaveChildActivity(ctx context.Context, familyID, childID string, act *domain.ChildActivity, actor *domain.Member, action string) error
+	ListMilkStock(ctx context.Context, familyID, childID string, includeDeleted bool) ([]domain.MilkStockBatch, error)
+	SaveMilkStock(ctx context.Context, familyID, childID string, batch *domain.MilkStockBatch, actor *domain.Member, action string) error
+
+	// Si Kecil (Tahap 3: Growth & Immunizations)
+	ListGrowthRecords(ctx context.Context, familyID, childID string, includeDeleted bool) ([]domain.GrowthRecord, error)
+	SaveGrowthRecord(ctx context.Context, familyID, childID string, rec *domain.GrowthRecord, actor *domain.Member, action string) error
+	ListImmunizations(ctx context.Context, familyID, childID string, includeDeleted bool) ([]domain.ImmunizationRecord, error)
+	SaveImmunization(ctx context.Context, familyID, childID string, imm *domain.ImmunizationRecord, actor *domain.Member, action string) error
+
+	// Si Kecil (Tahap 4: Meals, Milestones, Health Records & Documents)
+	ListChildMeals(ctx context.Context, familyID, childID string, includeDeleted bool) ([]domain.ChildMeal, error)
+	SaveChildMeal(ctx context.Context, familyID, childID string, m *domain.ChildMeal, actor *domain.Member, action string) error
+	ListChildMilestones(ctx context.Context, familyID, childID string, includeDeleted bool) ([]domain.ChildMilestone, error)
+	SaveChildMilestone(ctx context.Context, familyID, childID string, ms *domain.ChildMilestone, actor *domain.Member, action string) error
+	ListChildHealthRecords(ctx context.Context, familyID, childID string, includeDeleted bool) ([]domain.ChildHealthRecord, error)
+	SaveChildHealthRecord(ctx context.Context, familyID, childID string, hr *domain.ChildHealthRecord, actor *domain.Member, action string) error
+	ListChildDocuments(ctx context.Context, familyID, childID string, includeDeleted bool) ([]domain.ChildDocument, error)
+	SaveChildDocument(ctx context.Context, familyID, childID string, doc *domain.ChildDocument, actor *domain.Member, action string) error
+
 	// Private (strictly scoped to owner uid)
 	ListPrivateItems(ctx context.Context, uid string) ([]domain.PrivateItem, error)
 	SavePrivateItem(ctx context.Context, uid string, item *domain.PrivateItem) error

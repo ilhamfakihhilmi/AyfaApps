@@ -1,0 +1,278 @@
+{
+  "source": "Jadwal Imunisasi Anak Rekomendasi IDAI (2023/2024) & Program Imunisasi Kemenkes RI",
+  "version": "IDAI 2023/2024 & Kemenkes RI",
+  "verifiedDate": "2026-12-26",
+  "disclaimer": "Jadwal ini disusun sebagai pengingat pencatatan berdasarkan rekomendasi resmi IDAI & Kemenkes RI. Konfirmasikan jadwal, jenis vaksin, dan kondisi anak bersama dokter anak atau bidan/puskesmas.",
+  "schedule": [
+    {
+      "code": "HB-0",
+      "name": "Hepatitis B",
+      "doseLabel": "Dosis 0",
+      "recommendedAgeMonths": 0,
+      "ageLabel": "Lahir (<24 jam)",
+      "category": "wajib_kemenkes",
+      "notes": "Diberikan <24 jam setelah lahir, didahului injeksi Vit K1 minimal 30 menit sebelumnya."
+    },
+    {
+      "code": "OPV-0",
+      "name": "Polio Tetes (bOPV)",
+      "doseLabel": "Dosis 0",
+      "recommendedAgeMonths": 0,
+      "ageLabel": "Lahir (0 bln)",
+      "category": "wajib_kemenkes",
+      "notes": "Diberikan saat bayi pulang dari fasilitas kesehatan."
+    },
+    {
+      "code": "BCG",
+      "name": "BCG",
+      "doseLabel": "Dosis 1",
+      "recommendedAgeMonths": 1,
+      "ageLabel": "< 1 bulan",
+      "category": "wajib_kemenkes",
+      "notes": "Diberikan 1 dosis sebelum usia 1 bulan untuk perlindungan TB berat."
+    },
+    {
+      "code": "PENTA-1",
+      "name": "DTP-HB-Hib (Pentabio)",
+      "doseLabel": "Dosis 1",
+      "recommendedAgeMonths": 2,
+      "ageLabel": "2 bulan",
+      "category": "wajib_kemenkes",
+      "notes": "Vaksin kombinasi DTP, Hepatitis B, dan Hib."
+    },
+    {
+      "code": "OPV-1",
+      "name": "Polio Tetes (bOPV)",
+      "doseLabel": "Dosis 1",
+      "recommendedAgeMonths": 2,
+      "ageLabel": "2 bulan",
+      "category": "wajib_kemenkes",
+      "notes": ""
+    },
+    {
+      "code": "PCV-1",
+      "name": "PCV (Pneumokokus)",
+      "doseLabel": "Dosis 1",
+      "recommendedAgeMonths": 2,
+      "ageLabel": "2 bulan",
+      "category": "wajib_kemenkes",
+      "notes": ""
+    },
+    {
+      "code": "RV-1",
+      "name": "Rotavirus",
+      "doseLabel": "Dosis 1",
+      "recommendedAgeMonths": 2,
+      "ageLabel": "2 bulan",
+      "category": "wajib_kemenkes",
+      "notes": "Dapat mulai diberikan sejak usia 6 minggu."
+    },
+    {
+      "code": "PENTA-2",
+      "name": "DTP-HB-Hib (Pentabio)",
+      "doseLabel": "Dosis 2",
+      "recommendedAgeMonths": 3,
+      "ageLabel": "3 bulan",
+      "category": "wajib_kemenkes",
+      "notes": ""
+    },
+    {
+      "code": "OPV-2",
+      "name": "Polio Tetes (bOPV)",
+      "doseLabel": "Dosis 2",
+      "recommendedAgeMonths": 3,
+      "ageLabel": "3 bulan",
+      "category": "wajib_kemenkes",
+      "notes": ""
+    },
+    {
+      "code": "PENTA-3",
+      "name": "DTP-HB-Hib (Pentabio)",
+      "doseLabel": "Dosis 3",
+      "recommendedAgeMonths": 4,
+      "ageLabel": "4 bulan",
+      "category": "wajib_kemenkes",
+      "notes": ""
+    },
+    {
+      "code": "OPV-3",
+      "name": "Polio Tetes (bOPV)",
+      "doseLabel": "Dosis 3",
+      "recommendedAgeMonths": 4,
+      "ageLabel": "4 bulan",
+      "category": "wajib_kemenkes",
+      "notes": ""
+    },
+    {
+      "code": "IPV-1",
+      "name": "Polio Suntik (IPV)",
+      "doseLabel": "Dosis 1",
+      "recommendedAgeMonths": 4,
+      "ageLabel": "4 bulan",
+      "category": "wajib_kemenkes",
+      "notes": ""
+    },
+    {
+      "code": "PCV-2",
+      "name": "PCV (Pneumokokus)",
+      "doseLabel": "Dosis 2",
+      "recommendedAgeMonths": 4,
+      "ageLabel": "4 bulan",
+      "category": "wajib_kemenkes",
+      "notes": ""
+    },
+    {
+      "code": "RV-2",
+      "name": "Rotavirus",
+      "doseLabel": "Dosis 2",
+      "recommendedAgeMonths": 4,
+      "ageLabel": "4 bulan",
+      "category": "wajib_kemenkes",
+      "notes": ""
+    },
+    {
+      "code": "PCV-3",
+      "name": "PCV (Pneumokokus)",
+      "doseLabel": "Dosis 3",
+      "recommendedAgeMonths": 6,
+      "ageLabel": "6 bulan",
+      "category": "rekomendasi_idai",
+      "notes": "Sesuai jadwal 3+1 IDAI atau ikuti arahan dokter."
+    },
+    {
+      "code": "RV-3",
+      "name": "Rotavirus",
+      "doseLabel": "Dosis 3",
+      "recommendedAgeMonths": 6,
+      "ageLabel": "6 bulan",
+      "category": "wajib_kemenkes",
+      "notes": "Untuk vaksin rotavirus jenis 3 dosis (pentavalen)."
+    },
+    {
+      "code": "FLU-1",
+      "name": "Influenza",
+      "doseLabel": "Dosis 1",
+      "recommendedAgeMonths": 6,
+      "ageLabel": "6 bulan",
+      "category": "rekomendasi_idai",
+      "notes": "Dosis pertama mulai usia 6 bulan."
+    },
+    {
+      "code": "FLU-2",
+      "name": "Influenza",
+      "doseLabel": "Dosis 2",
+      "recommendedAgeMonths": 7,
+      "ageLabel": "7 bulan",
+      "category": "rekomendasi_idai",
+      "notes": "Diberikan 4 minggu setelah dosis pertama pada tahun pertama."
+    },
+    {
+      "code": "MR-1",
+      "name": "MR (Campak-Rubella)",
+      "doseLabel": "Dosis 1",
+      "recommendedAgeMonths": 9,
+      "ageLabel": "9 bulan",
+      "category": "wajib_kemenkes",
+      "notes": ""
+    },
+    {
+      "code": "IPV-2",
+      "name": "Polio Suntik (IPV)",
+      "doseLabel": "Dosis 2",
+      "recommendedAgeMonths": 9,
+      "ageLabel": "9 bulan",
+      "category": "wajib_kemenkes",
+      "notes": "Dosis kedua IPV sesuai program Kemenkes RI / IDAI."
+    },
+    {
+      "code": "JE-1",
+      "name": "Japanese Encephalitis (JE)",
+      "doseLabel": "Dosis 1",
+      "recommendedAgeMonths": 9,
+      "ageLabel": "9 bulan",
+      "category": "khusus",
+      "notes": "Direkomendasikan untuk daerah endemis atau rencana bepergian ke daerah endemis."
+    },
+    {
+      "code": "PCV-4",
+      "name": "PCV (Booster)",
+      "doseLabel": "Booster",
+      "recommendedAgeMonths": 12,
+      "ageLabel": "12 bulan",
+      "category": "wajib_kemenkes",
+      "notes": "Diberikan pada rentang usia 12–15 bulan."
+    },
+    {
+      "code": "VAR-1",
+      "name": "Varisela (Cacar Air)",
+      "doseLabel": "Dosis 1",
+      "recommendedAgeMonths": 12,
+      "ageLabel": "12 bulan",
+      "category": "rekomendasi_idai",
+      "notes": "Mulai usia 12–18 bulan."
+    },
+    {
+      "code": "HEPA-1",
+      "name": "Hepatitis A",
+      "doseLabel": "Dosis 1",
+      "recommendedAgeMonths": 12,
+      "ageLabel": "12 bulan",
+      "category": "rekomendasi_idai",
+      "notes": "2 dosis dengan jarak 6–18 bulan."
+    },
+    {
+      "code": "PENTA-4",
+      "name": "DTP-HB-Hib (Booster)",
+      "doseLabel": "Booster",
+      "recommendedAgeMonths": 18,
+      "ageLabel": "18 bulan",
+      "category": "wajib_kemenkes",
+      "notes": "Imunisasi lanjutan (baduta)."
+    },
+    {
+      "code": "MR-2",
+      "name": "MR / MMR",
+      "doseLabel": "Dosis 2",
+      "recommendedAgeMonths": 18,
+      "ageLabel": "18 bulan",
+      "category": "wajib_kemenkes",
+      "notes": "Imunisasi lanjutan campak-rubella."
+    },
+    {
+      "code": "HEPA-2",
+      "name": "Hepatitis A",
+      "doseLabel": "Dosis 2",
+      "recommendedAgeMonths": 18,
+      "ageLabel": "18 bulan",
+      "category": "rekomendasi_idai",
+      "notes": "6–18 bulan setelah dosis pertama."
+    },
+    {
+      "code": "JE-2",
+      "name": "Japanese Encephalitis (Booster)",
+      "doseLabel": "Booster",
+      "recommendedAgeMonths": 24,
+      "ageLabel": "24 bulan",
+      "category": "khusus",
+      "notes": "Booster 1–2 tahun setelah dosis pertama di daerah endemis."
+    },
+    {
+      "code": "TIFOID-1",
+      "name": "Tifoid",
+      "doseLabel": "Dosis 1",
+      "recommendedAgeMonths": 24,
+      "ageLabel": "24 bulan",
+      "category": "rekomendasi_idai",
+      "notes": "Mulai usia 2 tahun (diulang tiap 3 tahun untuk vaksin polisakarida)."
+    },
+    {
+      "code": "FLU-ANNUAL",
+      "name": "Influenza (Tahunan)",
+      "doseLabel": "Tahunan",
+      "recommendedAgeMonths": 24,
+      "ageLabel": "24 bulan",
+      "category": "rekomendasi_idai",
+      "notes": "Diulang 1 kali setiap tahun."
+    }
+  ]
+}

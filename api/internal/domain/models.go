@@ -15,6 +15,8 @@ type User struct {
 	DisplayName       string          `json:"displayName" firestore:"displayName"`
 	Role              string          `json:"role" firestore:"role"` // "Suami" | "Istri" | "Anggota"
 	FamilyID          string          `json:"familyId" firestore:"familyId"`
+	PasswordHash      string          `json:"-" firestore:"passwordHash"`
+	HasPassword       bool            `json:"hasPassword" firestore:"-"`
 	PINHash           string          `json:"-" firestore:"pinHash"`
 	HasPIN            bool            `json:"hasPin" firestore:"-"`
 	PINFailedAttempts int             `json:"-" firestore:"pinFailedAttempts"`
@@ -24,17 +26,28 @@ type User struct {
 	CreatedAt         time.Time       `json:"createdAt" firestore:"createdAt"`
 }
 
+// HomeCardConfig stores customizable photo and visible widgets for the Beranda hero card.
+type HomeCardConfig struct {
+	CoverImage string   `json:"coverImage,omitempty" firestore:"coverImage"`
+	Greeting   string   `json:"greeting,omitempty" firestore:"greeting"`
+	City       string   `json:"city,omitempty" firestore:"city"`
+	Lat        float64  `json:"lat,omitempty" firestore:"lat"`
+	Lon        float64  `json:"lon,omitempty" firestore:"lon"`
+	Widgets    []string `json:"widgets,omitempty" firestore:"widgets"`
+}
+
 // Family represents a shared family workspace stored at families/{familyId}.
 type Family struct {
-	ID                   string    `json:"id" firestore:"id"`
-	Name                 string    `json:"name" firestore:"name"`
-	Timezone             string    `json:"timezone" firestore:"timezone"` // default Asia/Jakarta
-	Currency             string    `json:"currency" firestore:"currency"` // default IDR
-	AllocationNeedsPct   int64     `json:"allocationNeedsPct" firestore:"allocationNeedsPct"`
-	AllocationWantsPct   int64     `json:"allocationWantsPct" firestore:"allocationWantsPct"`
-	AllocationSavingsPct int64     `json:"allocationSavingsPct" firestore:"allocationSavingsPct"`
-	CreatedBy            string    `json:"createdBy" firestore:"createdBy"`
-	CreatedAt            time.Time `json:"createdAt" firestore:"createdAt"`
+	ID                   string          `json:"id" firestore:"id"`
+	Name                 string          `json:"name" firestore:"name"`
+	Timezone             string          `json:"timezone" firestore:"timezone"` // default Asia/Jakarta
+	Currency             string          `json:"currency" firestore:"currency"` // default IDR
+	AllocationNeedsPct   int64           `json:"allocationNeedsPct" firestore:"allocationNeedsPct"`
+	AllocationWantsPct   int64           `json:"allocationWantsPct" firestore:"allocationWantsPct"`
+	AllocationSavingsPct int64           `json:"allocationSavingsPct" firestore:"allocationSavingsPct"`
+	HomeCard             *HomeCardConfig `json:"homeCard,omitempty" firestore:"homeCard"`
+	CreatedBy            string          `json:"createdBy" firestore:"createdBy"`
+	CreatedAt            time.Time       `json:"createdAt" firestore:"createdAt"`
 }
 
 type Member struct {
@@ -366,4 +379,244 @@ type SyncEvent struct {
 	ActorName  string    `json:"actorName"`
 	Summary    string    `json:"summary"`
 	Timestamp  time.Time `json:"timestamp"`
+}
+
+// --- Modul Si Kecil (Tahap 1: Profil Anak & Mode Kehamilan) ---
+
+type ChecklistItem struct {
+	ID       string `json:"id" firestore:"id"`
+	Category string `json:"category" firestore:"category"` // tas_ibu | tas_bayi | dokumen | perlengkapan
+	Title    string `json:"title" firestore:"title"`
+	Checked  bool   `json:"checked" firestore:"checked"`
+	Note     string `json:"note,omitempty" firestore:"note"`
+}
+
+type BabyNameIdea struct {
+	ID            string         `json:"id" firestore:"id"`
+	Name          string         `json:"name" firestore:"name"`
+	Gender        string         `json:"gender" firestore:"gender"` // L | P | unisex
+	Meaning       string         `json:"meaning,omitempty" firestore:"meaning"`
+	Note          string         `json:"note,omitempty" firestore:"note"`
+	CreatedBy     string         `json:"createdBy" firestore:"createdBy"`
+	CreatedByName string         `json:"createdByName" firestore:"createdByName"`
+	Ratings       map[string]int `json:"ratings,omitempty" firestore:"ratings"` // uid -> 1..5
+	Chosen        bool           `json:"chosen" firestore:"chosen"`
+	CreatedAt     time.Time      `json:"createdAt" firestore:"createdAt"`
+}
+
+type PregnancyData struct {
+	HPHT           string          `json:"hpht,omitempty" firestore:"hpht"`
+	HPL            string          `json:"hpl,omitempty" firestore:"hpl"`
+	Checklist      []ChecklistItem `json:"checklist,omitempty" firestore:"checklist"`
+	NameIdeas      []BabyNameIdea  `json:"nameIdeas,omitempty" firestore:"nameIdeas"`
+	DeliveryGoalID string          `json:"deliveryGoalId,omitempty" firestore:"deliveryGoalId"`
+	Notes          string          `json:"notes,omitempty" firestore:"notes"`
+}
+
+type Child struct {
+	ID               string         `json:"id" firestore:"id"`
+	Name             string         `json:"name" firestore:"name"`
+	Nickname         string         `json:"nickname,omitempty" firestore:"nickname"`
+	Mode             string         `json:"mode" firestore:"mode"`     // pregnancy | baby
+	Gender           string         `json:"gender" firestore:"gender"` // L | P | unknown
+	BirthDate        string         `json:"birthDate,omitempty" firestore:"birthDate"`
+	BirthWeightGrams int64          `json:"birthWeightGrams,omitempty" firestore:"birthWeightGrams"`
+	BirthLengthCm    float64        `json:"birthLengthCm,omitempty" firestore:"birthLengthCm"`
+	BirthNotes       string         `json:"birthNotes,omitempty" firestore:"birthNotes"`
+	AvatarImage       string                  `json:"avatarImage,omitempty" firestore:"avatarImage"`
+	Pregnancy         *PregnancyData          `json:"pregnancy,omitempty" firestore:"pregnancy"`
+	EmergencyContacts []ChildEmergencyContact `json:"emergencyContacts,omitempty" firestore:"emergencyContacts"`
+	Supplies          []ChildSupplyItem       `json:"supplies,omitempty" firestore:"supplies"`
+	CreatedBy         string                  `json:"createdBy" firestore:"createdBy"`
+	CreatedAt        time.Time      `json:"createdAt" firestore:"createdAt"`
+	UpdatedAt        time.Time      `json:"updatedAt" firestore:"updatedAt"`
+	DeletedAt        *time.Time     `json:"deletedAt,omitempty" firestore:"deletedAt"`
+}
+
+type PregnancyVisit struct {
+	ID              string     `json:"id" firestore:"id"`
+	ChildID         string     `json:"childId" firestore:"childId"`
+	VisitDate       string     `json:"visitDate" firestore:"visitDate"`
+	NextVisitDate   string     `json:"nextVisitDate,omitempty" firestore:"nextVisitDate"`
+	ProviderName    string     `json:"providerName,omitempty" firestore:"providerName"`
+	Clinic          string     `json:"clinic,omitempty" firestore:"clinic"`
+	GestationalWeek int        `json:"gestationalWeek,omitempty" firestore:"gestationalWeek"`
+	WeightKg        float64    `json:"weightKg,omitempty" firestore:"weightKg"`
+	BloodPressure   string     `json:"bloodPressure,omitempty" firestore:"bloodPressure"`
+	Notes           string     `json:"notes,omitempty" firestore:"notes"`
+	USGImage        string     `json:"usgImage,omitempty" firestore:"usgImage"` // private compressed data URL (no public link)
+	CreatedBy       string     `json:"createdBy" firestore:"createdBy"`
+	CreatedByName   string     `json:"createdByName" firestore:"createdByName"`
+	CreatedAt       time.Time  `json:"createdAt" firestore:"createdAt"`
+	DeletedAt       *time.Time `json:"deletedAt,omitempty" firestore:"deletedAt"`
+}
+
+// --- Modul Si Kecil (Tahap 2: Catat Harian & Stok ASIP FIFO) ---
+
+type ChildActivity struct {
+	ID            string     `json:"id" firestore:"id"`
+	ChildID       string     `json:"childId" firestore:"childId"`
+	ClientEventID string     `json:"clientEventId,omitempty" firestore:"clientEventId"` // for idempotent offline sync
+	Kind          string     `json:"kind" firestore:"kind"`                             // breastfeed | asip | formula | sleep | diaper | temperature | medicine
+	StartedAt     string     `json:"startedAt" firestore:"startedAt"`                   // RFC3339
+	EndedAt       string     `json:"endedAt,omitempty" firestore:"endedAt"`
+	DurationSec   int        `json:"durationSec,omitempty" firestore:"durationSec"`
+	Side          string     `json:"side,omitempty" firestore:"side"`             // left | right | both
+	AmountMl      int        `json:"amountMl,omitempty" firestore:"amountMl"`
+	DiaperType    string     `json:"diaperType,omitempty" firestore:"diaperType"` // wet | dirty | both
+	TempC         float64    `json:"tempC,omitempty" firestore:"tempC"`
+	MedicineName  string     `json:"medicineName,omitempty" firestore:"medicineName"`
+	Notes         string     `json:"notes,omitempty" firestore:"notes"`
+	MilkBatchID   string     `json:"milkBatchId,omitempty" firestore:"milkBatchId"`
+	CreatedBy     string     `json:"createdBy" firestore:"createdBy"`
+	CreatedByName string     `json:"createdByName" firestore:"createdByName"`
+	CreatedAt     time.Time  `json:"createdAt" firestore:"createdAt"`
+	DeletedAt     *time.Time `json:"deletedAt,omitempty" firestore:"deletedAt"`
+}
+
+type MilkStockBatch struct {
+	ID            string     `json:"id" firestore:"id"`
+	ChildID       string     `json:"childId" firestore:"childId"`
+	PumpedAt      string     `json:"pumpedAt" firestore:"pumpedAt"` // RFC3339 or YYYY-MM-DDTHH:MM
+	VolumeMl      int        `json:"volumeMl" firestore:"volumeMl"`
+	RemainingMl   int        `json:"remainingMl" firestore:"remainingMl"`
+	Storage       string     `json:"storage" firestore:"storage"` // chiller | freezer_pintu | freezer_dalam | suhu_ruang
+	Label         string     `json:"label,omitempty" firestore:"label"`
+	Notes         string     `json:"notes,omitempty" firestore:"notes"`
+	Status        string     `json:"status" firestore:"status"` // available | used
+	CreatedBy     string     `json:"createdBy" firestore:"createdBy"`
+	CreatedByName string     `json:"createdByName" firestore:"createdByName"`
+	CreatedAt     time.Time  `json:"createdAt" firestore:"createdAt"`
+	UpdatedAt     time.Time  `json:"updatedAt" firestore:"updatedAt"`
+	DeletedAt     *time.Time `json:"deletedAt,omitempty" firestore:"deletedAt"`
+}
+
+// --- Modul Si Kecil (Tahap 3: Tumbuh Kembang WHO & Imunisasi IDAI/Kemenkes) ---
+
+type GrowthRecord struct {
+	ID                  string     `json:"id" firestore:"id"`
+	ChildID             string     `json:"childId" firestore:"childId"`
+	MeasuredAt          string     `json:"measuredAt" firestore:"measuredAt"` // YYYY-MM-DD
+	AgeMonths           float64    `json:"ageMonths" firestore:"ageMonths"`
+	WeightKg            float64    `json:"weightKg,omitempty" firestore:"weightKg"`
+	HeightCm            float64    `json:"heightCm,omitempty" firestore:"heightCm"`
+	HeadCircumferenceCm float64    `json:"headCircumferenceCm,omitempty" firestore:"headCircumferenceCm"`
+	Notes               string     `json:"notes,omitempty" firestore:"notes"`
+	CreatedBy           string     `json:"createdBy" firestore:"createdBy"`
+	CreatedByName       string     `json:"createdByName" firestore:"createdByName"`
+	CreatedAt           time.Time  `json:"createdAt" firestore:"createdAt"`
+	DeletedAt           *time.Time `json:"deletedAt,omitempty" firestore:"deletedAt"`
+}
+
+type ImmunizationRecord struct {
+	ID                   string     `json:"id" firestore:"id"`
+	ChildID              string     `json:"childId" firestore:"childId"`
+	VaccineCode          string     `json:"vaccineCode,omitempty" firestore:"vaccineCode"`
+	VaccineName          string     `json:"vaccineName" firestore:"vaccineName"`
+	DoseLabel            string     `json:"doseLabel,omitempty" firestore:"doseLabel"`
+	RecommendedAgeMonths int        `json:"recommendedAgeMonths" firestore:"recommendedAgeMonths"`
+	Category             string     `json:"category,omitempty" firestore:"category"` // wajib_kemenkes | rekomendasi_idai | khusus | custom
+	DueDate              string     `json:"dueDate,omitempty" firestore:"dueDate"`   // YYYY-MM-DD
+	Status               string     `json:"status" firestore:"status"`               // pending | done | skipped
+	GivenDate            string     `json:"givenDate,omitempty" firestore:"givenDate"`
+	Provider             string     `json:"provider,omitempty" firestore:"provider"`
+	BatchNumber          string     `json:"batchNumber,omitempty" firestore:"batchNumber"`
+	Notes                string     `json:"notes,omitempty" firestore:"notes"`
+	ProofImage           string     `json:"proofImage,omitempty" firestore:"proofImage"` // private compressed data URL (no public link)
+	CreatedBy            string     `json:"createdBy" firestore:"createdBy"`
+	CreatedByName        string     `json:"createdByName" firestore:"createdByName"`
+	CreatedAt            time.Time  `json:"createdAt" firestore:"createdAt"`
+	UpdatedAt            time.Time  `json:"updatedAt" firestore:"updatedAt"`
+	DeletedAt            *time.Time `json:"deletedAt,omitempty" firestore:"deletedAt"`
+}
+
+// --- Modul Si Kecil (Tahap 4: MPASI, Milestone, Kesehatan, Dokumen, Stok & Kontak Darurat) ---
+
+type ChildEmergencyContact struct {
+	ID      string `json:"id" firestore:"id"`
+	Name    string `json:"name" firestore:"name"`
+	Role    string `json:"role,omitempty" firestore:"role"` // Dokter Anak | Bidan | RS / IGD | Lainnya
+	Phone   string `json:"phone" firestore:"phone"`
+	Address string `json:"address,omitempty" firestore:"address"`
+	Notes   string `json:"notes,omitempty" firestore:"notes"`
+}
+
+type ChildSupplyItem struct {
+	ID           string    `json:"id" firestore:"id"`
+	Name         string    `json:"name" firestore:"name"`
+	Category     string    `json:"category" firestore:"category"` // popok | susu | perlengkapan
+	Quantity     int       `json:"quantity" firestore:"quantity"`
+	Unit         string    `json:"unit" firestore:"unit"` // pack | kaleng | pcs | botol
+	LowThreshold int       `json:"lowThreshold" firestore:"lowThreshold"`
+	Notes        string    `json:"notes,omitempty" firestore:"notes"`
+	UpdatedAt    time.Time `json:"updatedAt" firestore:"updatedAt"`
+}
+
+type ChildMeal struct {
+	ID               string     `json:"id" firestore:"id"`
+	ChildID          string     `json:"childId" firestore:"childId"`
+	Date             string     `json:"date" firestore:"date"`         // YYYY-MM-DD
+	MealSlot         string     `json:"mealSlot" firestore:"mealSlot"` // pagi | siang | sore | selingan | resep
+	Title            string     `json:"title" firestore:"title"`
+	Ingredients      string     `json:"ingredients,omitempty" firestore:"ingredients"`
+	RecipeSteps      string     `json:"recipeSteps,omitempty" firestore:"recipeSteps"`
+	Texture          string     `json:"texture,omitempty" firestore:"texture"`
+	IsNewFood        bool       `json:"isNewFood" firestore:"isNewFood"`
+	NewFoodName      string     `json:"newFoodName,omitempty" firestore:"newFoodName"`
+	AllergyReaction  string     `json:"allergyReaction,omitempty" firestore:"allergyReaction"` // none | mild | moderate | severe
+	AllergyNotes     string     `json:"allergyNotes,omitempty" firestore:"allergyNotes"`
+	IsRecipeTemplate bool       `json:"isRecipeTemplate" firestore:"isRecipeTemplate"`
+	Notes            string     `json:"notes,omitempty" firestore:"notes"`
+	CreatedBy        string     `json:"createdBy" firestore:"createdBy"`
+	CreatedByName    string     `json:"createdByName" firestore:"createdByName"`
+	CreatedAt        time.Time  `json:"createdAt" firestore:"createdAt"`
+	DeletedAt        *time.Time `json:"deletedAt,omitempty" firestore:"deletedAt"`
+}
+
+type ChildMilestone struct {
+	ID             string     `json:"id" firestore:"id"`
+	ChildID        string     `json:"childId" firestore:"childId"`
+	Title          string     `json:"title" firestore:"title"`
+	Date           string     `json:"date" firestore:"date"`         // YYYY-MM-DD
+	Category       string     `json:"category" firestore:"category"` // motorik | bahasa | sosial | momen
+	Story          string     `json:"story,omitempty" firestore:"story"`
+	PhotoImage     string     `json:"photoImage,omitempty" firestore:"photoImage"` // private compressed data URL
+	TimelineItemID string     `json:"timelineItemId,omitempty" firestore:"timelineItemId"`
+	CreatedBy      string     `json:"createdBy" firestore:"createdBy"`
+	CreatedByName  string     `json:"createdByName" firestore:"createdByName"`
+	CreatedAt      time.Time  `json:"createdAt" firestore:"createdAt"`
+	DeletedAt      *time.Time `json:"deletedAt,omitempty" firestore:"deletedAt"`
+}
+
+type ChildHealthRecord struct {
+	ID            string     `json:"id" firestore:"id"`
+	ChildID       string     `json:"childId" firestore:"childId"`
+	Kind          string     `json:"kind" firestore:"kind"` // sakit | kunjungan_dokter | alergi | catatan
+	Date          string     `json:"date" firestore:"date"` // YYYY-MM-DD
+	Title         string     `json:"title" firestore:"title"`
+	Symptoms      string     `json:"symptoms,omitempty" firestore:"symptoms"`
+	ProviderName  string     `json:"providerName,omitempty" firestore:"providerName"`
+	Clinic        string     `json:"clinic,omitempty" firestore:"clinic"`
+	Notes         string     `json:"notes,omitempty" firestore:"notes"`
+	FollowUpDate  string     `json:"followUpDate,omitempty" firestore:"followUpDate"`
+	CreatedBy     string     `json:"createdBy" firestore:"createdBy"`
+	CreatedByName string     `json:"createdByName" firestore:"createdByName"`
+	CreatedAt     time.Time  `json:"createdAt" firestore:"createdAt"`
+	DeletedAt     *time.Time `json:"deletedAt,omitempty" firestore:"deletedAt"`
+}
+
+type ChildDocument struct {
+	ID            string     `json:"id" firestore:"id"`
+	ChildID       string     `json:"childId" firestore:"childId"`
+	DocType       string     `json:"docType" firestore:"docType"` // akta | kk | bpjs | kia | lainnya
+	Title         string     `json:"title" firestore:"title"`
+	DocNumber     string     `json:"docNumber,omitempty" firestore:"docNumber"`
+	IssuedDate    string     `json:"issuedDate,omitempty" firestore:"issuedDate"`
+	Notes         string     `json:"notes,omitempty" firestore:"notes"`
+	FileImage     string     `json:"fileImage,omitempty" firestore:"fileImage"` // private compressed data URL (no public link)
+	CreatedBy     string     `json:"createdBy" firestore:"createdBy"`
+	CreatedByName string     `json:"createdByName" firestore:"createdByName"`
+	CreatedAt     time.Time  `json:"createdAt" firestore:"createdAt"`
+	UpdatedAt     time.Time  `json:"updatedAt" firestore:"updatedAt"`
+	DeletedAt     *time.Time `json:"deletedAt,omitempty" firestore:"deletedAt"`
 }

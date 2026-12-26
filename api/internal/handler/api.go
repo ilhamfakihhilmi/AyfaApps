@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"ayfa-api/internal/crypto"
 	"ayfa-api/internal/domain"
 	"ayfa-api/internal/middleware"
 	"ayfa-api/internal/repository"
@@ -24,6 +25,7 @@ type APIHandler struct {
 	family  *service.FamilyService
 	private *service.PrivateService
 	tools   *service.ToolsService
+	child   *service.ChildService
 }
 
 func NewAPIHandler(
@@ -33,6 +35,7 @@ func NewAPIHandler(
 	family *service.FamilyService,
 	private *service.PrivateService,
 	tools *service.ToolsService,
+	child *service.ChildService,
 ) *APIHandler {
 	return &APIHandler{
 		appMode: appMode,
@@ -41,18 +44,36 @@ func NewAPIHandler(
 		family:  family,
 		private: private,
 		tools:   tools,
+		child:   child,
 	}
 }
 
 // --- Public & Auth Helpers ---
 
+func isDemoUser(u domain.User) bool {
+	return u.FamilyID == "fam-ayfa-demo" || u.UID == "uid-fakih" || u.UID == "uid-intan"
+}
+
 func (h *APIHandler) Health(c *gin.Context) {
+	hasRegistered := false
+	if h.appMode == "dev" {
+		if users, err := h.store.ListDevUsers(c.Request.Context()); err == nil {
+			for _, u := range users {
+				if !isDemoUser(u) {
+					hasRegistered = true
+					break
+				}
+			}
+		}
+	}
 	OK(c, gin.H{
-		"status":  "ok",
-		"app":     "AyFa",
-		"mode":    h.appMode,
-		"version": "1.0.0",
-		"time":    time.Now().Format(time.RFC3339),
+		"status":             "ok",
+		"app":                "AyFa",
+		"mode":               h.appMode,
+		"version":            "1.0.0",
+		"aiVisionEnabled":    h.tools.HasVisionAI(),
+		"hasRegisteredUsers": hasRegistered,
+		"time":               time.Now().Format(time.RFC3339),
 	})
 }
 
@@ -78,32 +99,113 @@ func (h *APIHandler) DevRegister(c *gin.Context) {
 		Email       string `json:"email"`
 		DisplayName string `json:"displayName"`
 		Role        string `json:"role"`
+		Password    string `json:"password"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Email) == "" || strings.TrimSpace(req.DisplayName) == "" {
 		Fail(c, http.StatusBadRequest, "INVALID_INPUT", "Nama dan email wajib diisi")
 		return
 	}
-	if existing, err := h.store.GetUserByEmail(c.Request.Context(), req.Email); err == nil {
-		OK(c, gin.H{"token": "dev:" + existing.UID, "user": existing})
+	if _, err := h.store.GetUserByEmail(c.Request.Context(), req.Email); err == nil {
+		Fail(c, http.StatusConflict, "EMAIL_EXISTS", "Email sudah terdaftar. Silakan masuk dengan email dan kata sandi.")
+		return
+	}
+	pwHash, err := crypto.HashPassword(req.Password)
+	if err != nil {
+		Fail(c, http.StatusBadRequest, "INVALID_PASSWORD", err.Error())
 		return
 	}
 	role := strings.TrimSpace(req.Role)
-	if role != "Suami" && role != "Istri" {
-		role = "Suami"
+	if role != "Suami" && role != "Istri" && role != "Anggota" {
+		role = "Anggota"
 	}
 	u := &domain.User{
-		UID:         "uid-" + uuid.NewString()[:8],
-		Email:       strings.ToLower(strings.TrimSpace(req.Email)),
-		DisplayName: strings.TrimSpace(req.DisplayName),
-		Role:        role,
-		Preferences: domain.UserPreferences{Theme: "light", SimpleMode: false},
-		CreatedAt:   time.Now(),
+		UID:          "uid-" + uuid.NewString()[:8],
+		Email:        strings.ToLower(strings.TrimSpace(req.Email)),
+		DisplayName:  strings.TrimSpace(req.DisplayName),
+		Role:         role,
+		PasswordHash: pwHash,
+		HasPassword:  true,
+		Preferences:  domain.UserPreferences{Theme: "light", SimpleMode: false},
+		CreatedAt:    time.Now(),
 	}
 	if err := h.store.SaveUser(c.Request.Context(), u); err != nil {
 		Fail(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
 		return
 	}
 	Created(c, gin.H{"token": "dev:" + u.UID, "user": u})
+}
+
+func (h *APIHandler) DevLogin(c *gin.Context) {
+	if h.appMode != "dev" {
+		Fail(c, http.StatusNotFound, "NOT_FOUND", "Endpoint hanya tersedia pada mode dev")
+		return
+	}
+	var req struct {
+		Email        string `json:"email"`
+		Password     string `json:"password"`
+		SetupIfEmpty bool   `json:"setupIfEmpty"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Email) == "" {
+		Fail(c, http.StatusBadRequest, "INVALID_INPUT", "Email wajib diisi")
+		return
+	}
+	u, err := h.store.GetUserByEmail(c.Request.Context(), req.Email)
+	if err != nil {
+		Fail(c, http.StatusUnauthorized, "INVALID_CREDENTIALS", "Email atau kata sandi salah")
+		return
+	}
+	if u.PasswordHash == "" {
+		if req.SetupIfEmpty {
+			pwHash, hashErr := crypto.HashPassword(req.Password)
+			if hashErr != nil {
+				Fail(c, http.StatusBadRequest, "INVALID_PASSWORD", hashErr.Error())
+				return
+			}
+			u.PasswordHash = pwHash
+			u.HasPassword = true
+			if err := h.store.SaveUser(c.Request.Context(), u); err != nil {
+				Fail(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+				return
+			}
+			OK(c, gin.H{"token": "dev:" + u.UID, "user": u, "passwordSet": true})
+			return
+		}
+		Fail(c, http.StatusConflict, "PASSWORD_NOT_SET", "Akun ini belum memiliki kata sandi. Buat kata sandi baru (minimal 6 karakter) untuk melanjutkan.")
+		return
+	}
+	if !crypto.VerifyPassword(u.PasswordHash, req.Password) {
+		Fail(c, http.StatusUnauthorized, "INVALID_CREDENTIALS", "Email atau kata sandi salah")
+		return
+	}
+	OK(c, gin.H{"token": "dev:" + u.UID, "user": u})
+}
+
+func (h *APIHandler) UpdatePassword(c *gin.Context) {
+	u := middleware.CurrentUser(c)
+	var req struct {
+		CurrentPassword string `json:"currentPassword"`
+		NewPassword     string `json:"newPassword"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		Fail(c, http.StatusBadRequest, "INVALID_INPUT", "Format permintaan tidak valid")
+		return
+	}
+	if u.PasswordHash != "" && !crypto.VerifyPassword(u.PasswordHash, req.CurrentPassword) {
+		Fail(c, http.StatusUnauthorized, "INVALID_PASSWORD", "Kata sandi saat ini salah")
+		return
+	}
+	pwHash, err := crypto.HashPassword(req.NewPassword)
+	if err != nil {
+		Fail(c, http.StatusBadRequest, "INVALID_PASSWORD", err.Error())
+		return
+	}
+	u.PasswordHash = pwHash
+	u.HasPassword = true
+	if err := h.store.SaveUser(c.Request.Context(), u); err != nil {
+		Fail(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+		return
+	}
+	OK(c, gin.H{"updated": true, "hasPassword": true})
 }
 
 func (h *APIHandler) Me(c *gin.Context) {
@@ -137,7 +239,7 @@ func (h *APIHandler) UpdatePreferences(c *gin.Context) {
 	if req.SimpleMode != nil {
 		u.Preferences.SimpleMode = *req.SimpleMode
 	}
-	if req.Role == "Suami" || req.Role == "Istri" {
+	if req.Role == "Suami" || req.Role == "Istri" || req.Role == "Anggota" {
 		u.Role = req.Role
 	}
 	if t := strings.TrimSpace(req.FCMToken); t != "" {
@@ -179,6 +281,21 @@ func (h *APIHandler) CreateFamily(c *gin.Context) {
 	Created(c, fam)
 }
 
+func (h *APIHandler) PreviewInvite(c *gin.Context) {
+	code := c.Query("code")
+	inv, err := h.family.PreviewInvite(c.Request.Context(), code)
+	if err != nil {
+		Fail(c, http.StatusNotFound, "INVITE_INVALID", err.Error())
+		return
+	}
+	OK(c, gin.H{
+		"code":       inv.Code,
+		"familyName": inv.FamilyName,
+		"expiresAt":  inv.ExpiresAt,
+		"valid":      true,
+	})
+}
+
 func (h *APIHandler) AcceptInvite(c *gin.Context) {
 	u := middleware.CurrentUser(c)
 	var req struct {
@@ -209,17 +326,25 @@ func (h *APIHandler) GetFamily(c *gin.Context) {
 
 func (h *APIHandler) UpdateFamilySettings(c *gin.Context) {
 	var req struct {
-		Name                 string `json:"name"`
-		Timezone             string `json:"timezone"`
-		AllocationNeedsPct   int64  `json:"allocationNeedsPct"`
-		AllocationWantsPct   int64  `json:"allocationWantsPct"`
-		AllocationSavingsPct int64  `json:"allocationSavingsPct"`
+		Name                 string                 `json:"name"`
+		Timezone             string                 `json:"timezone"`
+		AllocationNeedsPct   int64                  `json:"allocationNeedsPct"`
+		AllocationWantsPct   int64                  `json:"allocationWantsPct"`
+		AllocationSavingsPct int64                  `json:"allocationSavingsPct"`
+		HomeCard             *domain.HomeCardConfig `json:"homeCard"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		Fail(c, http.StatusBadRequest, "INVALID_INPUT", "Pengaturan tidak valid")
 		return
 	}
-	fam, err := h.family.UpdateSettings(c.Request.Context(), c.Param("familyId"), req.Name, req.Timezone, req.AllocationNeedsPct, req.AllocationWantsPct, req.AllocationSavingsPct)
+	fam, err := h.family.UpdateSettings(c.Request.Context(), c.Param("familyId"), service.FamilySettingsPatch{
+		Name:                 req.Name,
+		Timezone:             req.Timezone,
+		AllocationNeedsPct:   req.AllocationNeedsPct,
+		AllocationWantsPct:   req.AllocationWantsPct,
+		AllocationSavingsPct: req.AllocationSavingsPct,
+		HomeCard:             req.HomeCard,
+	})
 	if err != nil {
 		Fail(c, http.StatusBadRequest, "UPDATE_FAILED", err.Error())
 		return
@@ -1277,31 +1402,60 @@ func (h *APIHandler) AIChat(c *gin.Context) {
 }
 
 func (h *APIHandler) ScanReceipt(c *gin.Context) {
-	filename := ""
-	textHint := ""
+	in := service.ReceiptInput{}
 	if strings.HasPrefix(c.GetHeader("Content-Type"), "multipart/form-data") {
-		textHint = c.PostForm("textHint")
-		if file, err := c.FormFile("file"); err == nil {
-			filename = file.Filename
+		in.TextHint = c.PostForm("textHint")
+		in.OCRText = c.PostForm("ocrText")
+		if fileHeader, err := c.FormFile("file"); err == nil {
+			in.Filename = fileHeader.Filename
+			if f, err := fileHeader.Open(); err == nil {
+				defer func() { _ = f.Close() }()
+				if data, err := io.ReadAll(io.LimitReader(f, 10<<20)); err == nil {
+					in.ImageBytes = data
+					ct := fileHeader.Header.Get("Content-Type")
+					if ct == "" || ct == "application/octet-stream" {
+						ct = http.DetectContentType(data)
+					}
+					in.MimeType = ct
+				}
+			}
 		}
 	} else {
 		var req struct {
 			Filename string `json:"filename"`
 			TextHint string `json:"textHint"`
+			OCRText  string `json:"ocrText"`
 		}
 		_ = c.ShouldBindJSON(&req)
-		filename = req.Filename
-		textHint = req.TextHint
+		in.Filename = req.Filename
+		in.TextHint = req.TextHint
+		in.OCRText = req.OCRText
 	}
-	draft, err := h.tools.ParseReceipt(c.Request.Context(), c.Param("familyId"), filename, textHint)
+
+	draft, err := h.tools.ParseReceipt(c.Request.Context(), c.Param("familyId"), in)
 	if err != nil {
 		Fail(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
 		return
 	}
+
+	msg := "Draf siap! Periksa dan lengkapi nominal lalu konfirmasi sebelum menyimpan."
+	if draft.Amount > 0 {
+		switch draft.ExtractionSource {
+		case "gemini":
+			msg = "Bukti berhasil dibaca oleh Gemini Vision! Periksa draf sebelum menyimpan."
+		case "ocr":
+			msg = "Teks bukti berhasil dibaca lewat OCR otomatis! Mohon periksa nominal dan kategori sebelum menyimpan."
+		case "hint":
+			msg = "Draf disiapkan dari petunjuk teks. Mohon periksa sebelum menyimpan."
+		}
+	} else {
+		msg = "Nominal belum terbaca otomatis. Silakan isi nominal secara manual lalu konfirmasi."
+	}
+
 	OK(c, gin.H{
 		"draftTransaction":     draft,
 		"requiresConfirmation": true,
-		"message":              "Draf dari struk berhasil disiapkan. Mohon periksa nominal dan kategori sebelum menyimpan.",
+		"message":              msg,
 	})
 }
 

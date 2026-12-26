@@ -1,0 +1,84 @@
+{
+  "source": "World Health Organization (WHO) Child Growth Standards (2006/2007), 0–60 bulan",
+  "publishedYear": "2006/2007",
+  "verifiedDate": "2026-12-26",
+  "disclaimer": "Grafik ini hanya sebagai referensi pencatatan berdasarkan standar WHO, bukan alat diagnosis medis. Konsultasikan hasil pengukuran dengan dokter anak atau tenaga kesehatan.",
+  "weightKg": {
+    "boys": [
+      { "ageMonths": 0, "sdMinus2": 2.5, "median": 3.3, "sdPlus2": 4.4 },
+      { "ageMonths": 3, "sdMinus2": 5.0, "median": 6.4, "sdPlus2": 8.0 },
+      { "ageMonths": 6, "sdMinus2": 6.4, "median": 7.9, "sdPlus2": 9.8 },
+      { "ageMonths": 9, "sdMinus2": 7.1, "median": 8.9, "sdPlus2": 11.0 },
+      { "ageMonths": 12, "sdMinus2": 7.7, "median": 9.6, "sdPlus2": 12.0 },
+      { "ageMonths": 18, "sdMinus2": 8.8, "median": 10.9, "sdPlus2": 13.7 },
+      { "ageMonths": 24, "sdMinus2": 9.7, "median": 12.2, "sdPlus2": 15.3 },
+      { "ageMonths": 36, "sdMinus2": 11.3, "median": 14.3, "sdPlus2": 18.3 },
+      { "ageMonths": 48, "sdMinus2": 12.7, "median": 16.3, "sdPlus2": 21.2 },
+      { "ageMonths": 60, "sdMinus2": 14.1, "median": 18.3, "sdPlus2": 24.2 }
+    ],
+    "girls": [
+      { "ageMonths": 0, "sdMinus2": 2.4, "median": 3.2, "sdPlus2": 4.2 },
+      { "ageMonths": 3, "sdMinus2": 4.5, "median": 5.8, "sdPlus2": 7.5 },
+      { "ageMonths": 6, "sdMinus2": 5.7, "median": 7.3, "sdPlus2": 9.3 },
+      { "ageMonths": 9, "sdMinus2": 6.5, "median": 8.2, "sdPlus2": 10.5 },
+      { "ageMonths": 12, "sdMinus2": 7.0, "median": 8.9, "sdPlus2": 11.5 },
+      { "ageMonths": 18, "sdMinus2": 8.1, "median": 10.2, "sdPlus2": 13.2 },
+      { "ageMonths": 24, "sdMinus2": 9.0, "median": 11.5, "sdPlus2": 14.8 },
+      { "ageMonths": 36, "sdMinus2": 10.8, "median": 13.9, "sdPlus2": 18.1 },
+      { "ageMonths": 48, "sdMinus2": 12.3, "median": 16.1, "sdPlus2": 21.5 },
+      { "ageMonths": 60, "sdMinus2": 13.7, "median": 18.2, "sdPlus2": 24.9 }
+    ]
+  },
+  "heightCm": {
+    "boys": [
+      { "ageMonths": 0, "sdMinus2": 44.2, "median": 49.9, "sdPlus2": 55.6 },
+      { "ageMonths": 3, "sdMinus2": 57.3, "median": 61.4, "sdPlus2": 65.5 },
+      { "ageMonths": 6, "sdMinus2": 63.3, "median": 67.6, "sdPlus2": 71.9 },
+      { "ageMonths": 9, "sdMinus2": 67.5, "median": 72.0, "sdPlus2": 76.5 },
+      { "ageMonths": 12, "sdMinus2": 71.0, "median": 75.7, "sdPlus2": 80.5 },
+      { "ageMonths": 18, "sdMinus2": 76.8, "median": 82.3, "sdPlus2": 87.7 },
+      { "ageMonths": 24, "sdMinus2": 81.0, "median": 87.1, "sdPlus2": 93.2 },
+      { "ageMonths": 36, "sdMinus2": 87.4, "median": 94.4, "sdPlus2": 101.4 },
+      { "ageMonths": 48, "sdMinus2": 92.7, "median": 100.3, "sdPlus2": 108.0 },
+      { "ageMonths": 60, "sdMinus2": 97.4, "median": 105.3, "sdPlus2": 113.3 }
+    ],
+    "girls": [
+      { "ageMonths": 0, "sdMinus2": 43.6, "median": 49.1, "sdPlus2": 54.7 },
+      { "ageMonths": 3, "sdMinus2": 55.9, "median": 59.8, "sdPlus2": 63.8 },
+      { "ageMonths": 6, "sdMinus2": 61.2, "median": 65.7, "sdPlus2": 70.1 },
+      { "ageMonths": 9, "sdMinus2": 65.3, "median": 70.1, "sdPlus2": 75.0 },
+      { "ageMonths": 12, "sdMinus2": 68.9, "median": 74.0, "sdPlus2": 79.2 },
+      { "ageMonths": 18, "sdMinus2": 74.9, "median": 80.7, "sdPlus2": 86.5 },
+      { "ageMonths": 24, "sdMinus2": 79.3, "median": 85.7, "sdPlus2": 92.2 },
+      { "ageMonths": 36, "sdMinus2": 85.7, "median": 93.1, "sdPlus2": 100.5 },
+      { "ageMonths": 48, "sdMinus2": 91.1, "median": 99.1, "sdPlus2": 107.2 },
+      { "ageMonths": 60, "sdMinus2": 95.6, "median": 104.0, "sdPlus2": 112.4 }
+    ]
+  },
+  "headCircumferenceCm": {
+    "boys": [
+      { "ageMonths": 0, "sdMinus2": 31.9, "median": 34.5, "sdPlus2": 37.0 },
+      { "ageMonths": 3, "sdMinus2": 38.1, "median": 40.5, "sdPlus2": 42.9 },
+      { "ageMonths": 6, "sdMinus2": 40.9, "median": 43.3, "sdPlus2": 45.8 },
+      { "ageMonths": 9, "sdMinus2": 42.5, "median": 45.0, "sdPlus2": 47.5 },
+      { "ageMonths": 12, "sdMinus2": 43.5, "median": 46.1, "sdPlus2": 48.6 },
+      { "ageMonths": 18, "sdMinus2": 44.7, "median": 47.4, "sdPlus2": 50.0 },
+      { "ageMonths": 24, "sdMinus2": 45.5, "median": 48.3, "sdPlus2": 51.0 },
+      { "ageMonths": 36, "sdMinus2": 46.6, "median": 49.5, "sdPlus2": 52.3 },
+      { "ageMonths": 48, "sdMinus2": 47.3, "median": 50.2, "sdPlus2": 53.1 },
+      { "ageMonths": 60, "sdMinus2": 47.7, "median": 50.7, "sdPlus2": 53.7 }
+    ],
+    "girls": [
+      { "ageMonths": 0, "sdMinus2": 31.5, "median": 33.9, "sdPlus2": 36.2 },
+      { "ageMonths": 3, "sdMinus2": 37.1, "median": 39.5, "sdPlus2": 42.0 },
+      { "ageMonths": 6, "sdMinus2": 39.6, "median": 42.2, "sdPlus2": 44.8 },
+      { "ageMonths": 9, "sdMinus2": 41.2, "median": 43.8, "sdPlus2": 46.5 },
+      { "ageMonths": 12, "sdMinus2": 42.2, "median": 44.9, "sdPlus2": 47.6 },
+      { "ageMonths": 18, "sdMinus2": 43.5, "median": 46.2, "sdPlus2": 49.0 },
+      { "ageMonths": 24, "sdMinus2": 44.4, "median": 47.2, "sdPlus2": 50.0 },
+      { "ageMonths": 36, "sdMinus2": 45.7, "median": 48.5, "sdPlus2": 51.3 },
+      { "ageMonths": 48, "sdMinus2": 46.5, "median": 49.3, "sdPlus2": 52.2 },
+      { "ageMonths": 60, "sdMinus2": 47.1, "median": 49.9, "sdPlus2": 52.8 }
+    ]
+  }
+}

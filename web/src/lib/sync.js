@@ -4,7 +4,7 @@ import { collection, onSnapshot } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './firebase';
 import { getApiBase } from './api';
 
-export function useFamilyRealtimeSync({ familyId, authToken, currentUid, onPartnerEvent, mode }) {
+export function useFamilyRealtimeSync({ familyId, authToken, currentUid, onPartnerEvent, onSettingsEvent, mode }) {
   const queryClient = useQueryClient();
 
   useEffect(() => {
@@ -31,12 +31,26 @@ export function useFamilyRealtimeSync({ familyId, authToken, currentUid, onPartn
       queryClient.invalidateQueries({ queryKey: ['timeline', familyId] });
       queryClient.invalidateQueries({ queryKey: ['approvals', familyId] });
       queryClient.invalidateQueries({ queryKey: ['splits', familyId] });
+      queryClient.invalidateQueries({ queryKey: ['children', familyId] });
+      queryClient.invalidateQueries({ queryKey: ['pregnancyVisits', familyId] });
+      queryClient.invalidateQueries({ queryKey: ['childActivities', familyId] });
+      queryClient.invalidateQueries({ queryKey: ['childSummary', familyId] });
+      queryClient.invalidateQueries({ queryKey: ['milkStock', familyId] });
+      queryClient.invalidateQueries({ queryKey: ['childGrowth', familyId] });
+      queryClient.invalidateQueries({ queryKey: ['childImmunizations', familyId] });
+      queryClient.invalidateQueries({ queryKey: ['childMeals', familyId] });
+      queryClient.invalidateQueries({ queryKey: ['childMilestones', familyId] });
+      queryClient.invalidateQueries({ queryKey: ['childHealth', familyId] });
+      queryClient.invalidateQueries({ queryKey: ['childDocuments', familyId] });
+      queryClient.invalidateQueries({ queryKey: ['childExpenses', familyId] });
+      queryClient.invalidateQueries({ queryKey: ['members', familyId] });
+      queryClient.invalidateQueries({ queryKey: ['invites', familyId] });
       queryClient.invalidateQueries({ queryKey: ['trash', familyId] });
     };
 
     // Firebase read-only Firestore listener
     if (mode === 'firebase' && isFirebaseConfigured && db) {
-      const subs = ['transactions', 'wallets', 'bills', 'goals', 'tasks', 'approvals'];
+      const subs = ['transactions', 'wallets', 'bills', 'goals', 'tasks', 'approvals', 'children'];
       const unsubs = subs.map((colName) =>
         onSnapshot(
           collection(db, 'families', familyId, colName),
@@ -56,6 +70,9 @@ export function useFamilyRealtimeSync({ familyId, authToken, currentUid, onPartn
       try {
         const evt = JSON.parse(e.data);
         invalidateAll();
+        if (evt.collection === 'settings' && onSettingsEvent) {
+          onSettingsEvent(evt);
+        }
         if (evt.actorUid && evt.actorUid !== currentUid && onPartnerEvent) {
           onPartnerEvent(evt);
         }
@@ -67,5 +84,5 @@ export function useFamilyRealtimeSync({ familyId, authToken, currentUid, onPartn
     return () => {
       es.close();
     };
-  }, [familyId, authToken, currentUid, mode, queryClient, onPartnerEvent]);
+  }, [familyId, authToken, currentUid, mode, queryClient, onPartnerEvent, onSettingsEvent]);
 }

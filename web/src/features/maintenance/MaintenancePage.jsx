@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bike, Car, Gauge, Home, Plus, Trash2, Wrench } from 'lucide-react';
+import { Bike, Car, Gauge, Home, Mic, Plus, Trash2, Wrench } from 'lucide-react';
 import { useApp } from '../../app/AppContext';
 import { api } from '../../lib/api';
 import { daysUntil, formatDate, formatRupiah, todayKey } from '../../lib/format';
+import { parseVoiceMaintenance } from '../../lib/voiceTx';
 import { Badge, Button, Card, EmptyState, Skeleton } from '../../components/UI';
 import { BottomSheet } from '../../components/BottomSheet';
 import { Input, MoneyInput, Select, Textarea } from '../../components/FormFields';
+import { VoiceCaptureBar } from '../../components/VoiceCaptureBar';
 
 const TABS = [
   { id: 'kendaraan', label: 'Kendaraan' },
@@ -31,15 +33,26 @@ export function MaintenancePage() {
   const [params, setParams] = useSearchParams();
   const initial = TABS.some((t) => t.id === params.get('tab')) ? params.get('tab') : 'kendaraan';
   const [active, setActive] = useState(initial);
-  const { familyId, toast } = useApp();
+  const { familyId, toast, confirm } = useApp();
   const queryClient = useQueryClient();
 
   const [sheet, setSheet] = useState(null);
+  const [sheetAutoVoice, setSheetAutoVoice] = useState(false);
   const [vehForm, setVehForm] = useState({ name: '', plateNumber: '', kind: 'mobil', odometerKm: 0, nextServiceKm: 0, nextServiceDate: '', taxDueDate: '', stnkDueDate: '' });
   const [logForm, setLogForm] = useState({ vehicleId: '', serviceDate: todayKey(), odometerKm: 0, description: '', costAmount: 0, workshop: '' });
   const [homeForm, setHomeForm] = useState({ name: '', category: 'elektronik', purchaseDate: '', warrantyUntil: '', nextMaintenanceDate: '', estimatedCost: 0, note: '' });
   const [kmEdit, setKmEdit] = useState(null);
   const [kmVal, setKmVal] = useState(0);
+
+  const openSheet = (name, voice = false) => {
+    setSheetAutoVoice(voice);
+    setSheet(name);
+  };
+
+  const closeSheet = () => {
+    setSheetAutoVoice(false);
+    setSheet(null);
+  };
 
   const switchTab = (id) => {
     setActive(id);
@@ -115,9 +128,28 @@ export function MaintenancePage() {
   };
 
   const delItem = async (col, qKey, id) => {
+    const titleMap = {
+      vehicles: 'Hapus Kendaraan?',
+      'service-logs': 'Hapus Riwayat Servis?',
+      'home-assets': 'Hapus Aset Rumah?',
+    };
+    const ok = await confirm({
+      title: titleMap[col] || 'Hapus Data Maintenance?',
+      message: 'Data akan dipindahkan ke Sampah dan dapat dipulihkan jika diperlukan.',
+    });
+    if (!ok) return;
     await api.del(`/families/${familyId}/${col}/${id}`);
     toast('Data dipindahkan ke sampah.', 'info');
     queryClient.invalidateQueries({ queryKey: [qKey, familyId] });
+  };
+
+  const applyMaintVoice = (kind, transcript) => {
+    const parsed = parseVoiceMaintenance(kind, transcript, vehicles);
+    if (kind === 'kendaraan') setVehForm((f) => ({ ...f, ...parsed }));
+    else if (kind === 'servis') setLogForm((f) => ({ ...f, ...parsed }));
+    else if (kind === 'rumah') setHomeForm((f) => ({ ...f, ...parsed }));
+    else if (kind === 'km' && parsed.odometerKm > 0) setKmVal(parsed.odometerKm);
+    toast('Form terisi dari suara! Periksa lalu simpan.', 'success');
   };
 
   const totalServiceCost = logs.reduce((a, b) => a + (b.costAmount || 0), 0);
@@ -129,9 +161,14 @@ export function MaintenancePage() {
           <h1 className="text-lg font-extrabold text-slate-900 dark:text-slate-100">Maintenance</h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">Servis, pajak/STNK, rumah & elektronik</p>
         </div>
-        <Button onClick={() => setSheet(active)} className="px-3 py-2 text-xs">
-          <Plus className="w-4 h-4" /> Tambah
-        </Button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <Button variant="soft" onClick={() => openSheet(active, true)} className="px-2.5 py-2 text-xs">
+            <Mic className="w-4 h-4" /> Suara
+          </Button>
+          <Button onClick={() => openSheet(active, false)} className="px-3 py-2 text-xs">
+            <Plus className="w-4 h-4" /> Tambah
+          </Button>
+        </div>
       </div>
 
       <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
@@ -291,7 +328,13 @@ export function MaintenancePage() {
       )}
 
       {/* Sheets */}
-      <BottomSheet open={sheet === 'kendaraan'} onClose={() => setSheet(null)} title="Tambah Kendaraan">
+      <BottomSheet open={sheet === 'kendaraan'} onClose={closeSheet} title="Tambah Kendaraan">
+        <VoiceCaptureBar
+          open={sheet === 'kendaraan'}
+          autoStart={sheetAutoVoice}
+          exampleHint='Contoh: "motor Vario B 1234 XYZ odometer 15000 km"'
+          onTranscript={(txt) => applyMaintVoice('kendaraan', txt)}
+        />
         <form onSubmit={addVehicle} className="space-y-3">
           <Input label="Nama Kendaraan" placeholder="Honda CR-V" value={vehForm.name} onChange={(e) => setVehForm({ ...vehForm, name: e.target.value })} required />
           <div className="grid grid-cols-2 gap-3">
@@ -311,13 +354,25 @@ export function MaintenancePage() {
       </BottomSheet>
 
       <BottomSheet open={Boolean(kmEdit)} onClose={() => setKmEdit(null)} title={`Update KM ${kmEdit?.name || ''}`}>
+        <VoiceCaptureBar
+          open={Boolean(kmEdit)}
+          autoStart={false}
+          exampleHint='Contoh: "29500 kilometer" atau "dua puluh sembilan ribu km"'
+          onTranscript={(txt) => applyMaintVoice('km', txt)}
+        />
         <form onSubmit={saveKm} className="space-y-3">
           <Input label="Odometer Terbaru (km)" type="number" value={kmVal} onChange={(e) => setKmVal(e.target.value)} required />
           <Button type="submit" className="w-full">Simpan Odometer</Button>
         </form>
       </BottomSheet>
 
-      <BottomSheet open={sheet === 'servis'} onClose={() => setSheet(null)} title="Catat Riwayat Servis">
+      <BottomSheet open={sheet === 'servis'} onClose={closeSheet} title="Catat Riwayat Servis">
+        <VoiceCaptureBar
+          open={sheet === 'servis'}
+          autoStart={sheetAutoVoice}
+          exampleHint='Contoh: "servis HR-V ganti oli di bengkel Honda 850rb km 30000"'
+          onTranscript={(txt) => applyMaintVoice('servis', txt)}
+        />
         <form onSubmit={addLog} className="space-y-3">
           <Select label="Kendaraan" value={logForm.vehicleId} onChange={(e) => setLogForm({ ...logForm, vehicleId: e.target.value })} options={vehicles.map((v) => ({ value: v.id, label: v.name }))} />
           <div className="grid grid-cols-2 gap-3">
@@ -331,7 +386,13 @@ export function MaintenancePage() {
         </form>
       </BottomSheet>
 
-      <BottomSheet open={sheet === 'rumah'} onClose={() => setSheet(null)} title="Tambah Aset Rumah / Elektronik">
+      <BottomSheet open={sheet === 'rumah'} onClose={closeSheet} title="Tambah Aset Rumah / Elektronik">
+        <VoiceCaptureBar
+          open={sheet === 'rumah'}
+          autoStart={sheetAutoVoice}
+          exampleHint='Contoh: "cuci AC kamar minggu depan estimasi 150rb"'
+          onTranscript={(txt) => applyMaintVoice('rumah', txt)}
+        />
         <form onSubmit={addHome} className="space-y-3">
           <Input label="Nama Aset" value={homeForm.name} onChange={(e) => setHomeForm({ ...homeForm, name: e.target.value })} required />
           <Select label="Kategori" value={homeForm.category} onChange={(e) => setHomeForm({ ...homeForm, category: e.target.value })} options={[{ value: 'elektronik', label: 'Elektronik' }, { value: 'rumah', label: 'Rumah' }, { value: 'perabot', label: 'Perabot' }]} />

@@ -16,9 +16,10 @@ type Config struct {
 	DataFile             string
 	CORSOrigin           string
 	EncryptionKey        []byte
-	PrivateSessionSecret string
-	FirebaseProjectID    string
-	GeminiAPIKey         string
+	PrivateSessionSecret    string
+	FirebaseProjectID       string
+	FirebaseCredentialsJSON string
+	GeminiAPIKey            string
 }
 
 func Load() (*Config, error) {
@@ -59,8 +60,9 @@ func Load() (*Config, error) {
 		CORSOrigin:           getEnv("CORS_ORIGIN", "http://localhost:5173"),
 		EncryptionKey:        encKey,
 		PrivateSessionSecret: sessionSecret,
-		FirebaseProjectID:    strings.TrimSpace(os.Getenv("FIREBASE_PROJECT_ID")),
-		GeminiAPIKey:         strings.TrimSpace(os.Getenv("GEMINI_API_KEY")),
+		FirebaseProjectID:       strings.TrimSpace(os.Getenv("FIREBASE_PROJECT_ID")),
+		FirebaseCredentialsJSON: strings.TrimSpace(os.Getenv("FIREBASE_CREDENTIALS_JSON")),
+		GeminiAPIKey:            strings.TrimSpace(os.Getenv("GEMINI_API_KEY")),
 	}, nil
 }
 

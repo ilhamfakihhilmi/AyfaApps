@@ -34,40 +34,61 @@ type familyData struct {
 	HomeAssets    map[string]domain.HomeAsset   `json:"homeAssets"`
 	Journals      map[string]domain.Journal     `json:"journals"`
 	Timeline      map[string]domain.TimelineItem `json:"timeline"`
-	Approvals     map[string]domain.Approval    `json:"approvals"`
-	Splits        map[string]domain.SplitExpense `json:"splits"`
+	Approvals       map[string]domain.Approval                  `json:"approvals"`
+	Splits          map[string]domain.SplitExpense              `json:"splits"`
+	Children        map[string]domain.Child                     `json:"children,omitempty"`
+	PregnancyVisits map[string]map[string]domain.PregnancyVisit `json:"pregnancyVisits,omitempty"`
+	ChildActivities map[string]map[string]domain.ChildActivity      `json:"childActivities,omitempty"`
+	MilkStock       map[string]map[string]domain.MilkStockBatch     `json:"milkStock,omitempty"`
+	GrowthRecords      map[string]map[string]domain.GrowthRecord       `json:"growthRecords,omitempty"`
+	Immunizations      map[string]map[string]domain.ImmunizationRecord `json:"immunizations,omitempty"`
+	ChildMeals         map[string]map[string]domain.ChildMeal          `json:"childMeals,omitempty"`
+	ChildMilestones    map[string]map[string]domain.ChildMilestone     `json:"childMilestones,omitempty"`
+	ChildHealthRecords map[string]map[string]domain.ChildHealthRecord  `json:"childHealthRecords,omitempty"`
+	ChildDocuments     map[string]map[string]domain.ChildDocument      `json:"childDocuments,omitempty"`
 }
 
 func newFamilyData(fam domain.Family) *familyData {
 	return &familyData{
-		Family:        fam,
-		Members:       make(map[string]domain.Member),
-		Invites:       make(map[string]domain.Invite),
-		Wallets:       make(map[string]domain.Wallet),
-		Transactions:  make(map[string]domain.Transaction),
-		Budgets:       make(map[string]domain.Budget),
-		Bills:         make(map[string]domain.Bill),
-		Debts:         make(map[string]domain.Debt),
-		Goals:         make(map[string]domain.Goal),
-		Assets:        make(map[string]domain.Asset),
-		Events:        make(map[string]domain.Event),
-		Tasks:         make(map[string]domain.Task),
-		ShoppingItems: make(map[string]domain.ShoppingItem),
-		Links:         make(map[string]domain.LinkItem),
-		Vehicles:      make(map[string]domain.Vehicle),
-		ServiceLogs:   make(map[string]domain.ServiceLog),
-		HomeAssets:    make(map[string]domain.HomeAsset),
-		Journals:      make(map[string]domain.Journal),
-		Timeline:      make(map[string]domain.TimelineItem),
-		Approvals:     make(map[string]domain.Approval),
-		Splits:        make(map[string]domain.SplitExpense),
+		Family:          fam,
+		Members:         make(map[string]domain.Member),
+		Invites:         make(map[string]domain.Invite),
+		Wallets:         make(map[string]domain.Wallet),
+		Transactions:    make(map[string]domain.Transaction),
+		Budgets:         make(map[string]domain.Budget),
+		Bills:           make(map[string]domain.Bill),
+		Debts:           make(map[string]domain.Debt),
+		Goals:           make(map[string]domain.Goal),
+		Assets:          make(map[string]domain.Asset),
+		Events:          make(map[string]domain.Event),
+		Tasks:           make(map[string]domain.Task),
+		ShoppingItems:   make(map[string]domain.ShoppingItem),
+		Links:           make(map[string]domain.LinkItem),
+		Vehicles:        make(map[string]domain.Vehicle),
+		ServiceLogs:     make(map[string]domain.ServiceLog),
+		HomeAssets:      make(map[string]domain.HomeAsset),
+		Journals:        make(map[string]domain.Journal),
+		Timeline:        make(map[string]domain.TimelineItem),
+		Approvals:       make(map[string]domain.Approval),
+		Splits:          make(map[string]domain.SplitExpense),
+		Children:        make(map[string]domain.Child),
+		PregnancyVisits: make(map[string]map[string]domain.PregnancyVisit),
+		ChildActivities: make(map[string]map[string]domain.ChildActivity),
+		MilkStock:       make(map[string]map[string]domain.MilkStockBatch),
+		GrowthRecords:      make(map[string]map[string]domain.GrowthRecord),
+		Immunizations:      make(map[string]map[string]domain.ImmunizationRecord),
+		ChildMeals:         make(map[string]map[string]domain.ChildMeal),
+		ChildMilestones:    make(map[string]map[string]domain.ChildMilestone),
+		ChildHealthRecords: make(map[string]map[string]domain.ChildHealthRecord),
+		ChildDocuments:     make(map[string]map[string]domain.ChildDocument),
 	}
 }
 
 type memorySnapshot struct {
-	Users    map[string]domain.User                  `json:"users"`
-	Families map[string]*familyData                  `json:"families"`
-	Private  map[string]map[string]domain.PrivateItem `json:"private"`
+	Users          map[string]domain.User                  `json:"users"`
+	PasswordHashes map[string]string                       `json:"passwordHashes,omitempty"`
+	Families       map[string]*familyData                  `json:"families"`
+	Private        map[string]map[string]domain.PrivateItem `json:"private"`
 }
 
 type MemoryStore struct {
@@ -114,9 +135,51 @@ func (s *MemoryStore) loadFromFile() error {
 	}
 	if snap.Users != nil {
 		s.users = snap.Users
+		for uid, u := range s.users {
+			if snap.PasswordHashes != nil {
+				if ph, ok := snap.PasswordHashes[uid]; ok {
+					u.PasswordHash = ph
+				}
+			}
+			u.HasPassword = u.PasswordHash != ""
+			u.HasPIN = u.PINHash != ""
+			s.users[uid] = u
+		}
 	}
 	if snap.Families != nil {
 		s.families = snap.Families
+		for _, fd := range s.families {
+			if fd.Children == nil {
+				fd.Children = make(map[string]domain.Child)
+			}
+			if fd.PregnancyVisits == nil {
+				fd.PregnancyVisits = make(map[string]map[string]domain.PregnancyVisit)
+			}
+			if fd.ChildActivities == nil {
+				fd.ChildActivities = make(map[string]map[string]domain.ChildActivity)
+			}
+			if fd.MilkStock == nil {
+				fd.MilkStock = make(map[string]map[string]domain.MilkStockBatch)
+			}
+			if fd.GrowthRecords == nil {
+				fd.GrowthRecords = make(map[string]map[string]domain.GrowthRecord)
+			}
+			if fd.Immunizations == nil {
+				fd.Immunizations = make(map[string]map[string]domain.ImmunizationRecord)
+			}
+			if fd.ChildMeals == nil {
+				fd.ChildMeals = make(map[string]map[string]domain.ChildMeal)
+			}
+			if fd.ChildMilestones == nil {
+				fd.ChildMilestones = make(map[string]map[string]domain.ChildMilestone)
+			}
+			if fd.ChildHealthRecords == nil {
+				fd.ChildHealthRecords = make(map[string]map[string]domain.ChildHealthRecord)
+			}
+			if fd.ChildDocuments == nil {
+				fd.ChildDocuments = make(map[string]map[string]domain.ChildDocument)
+			}
+		}
 	}
 	if snap.Private != nil {
 		s.private = snap.Private
@@ -128,10 +191,17 @@ func (s *MemoryStore) persistLocked() {
 	if s.dataFile == "" {
 		return
 	}
+	pwHashes := make(map[string]string)
+	for uid, u := range s.users {
+		if u.PasswordHash != "" {
+			pwHashes[uid] = u.PasswordHash
+		}
+	}
 	snap := memorySnapshot{
-		Users:    s.users,
-		Families: s.families,
-		Private:  s.private,
+		Users:          s.users,
+		PasswordHashes: pwHashes,
+		Families:       s.families,
+		Private:        s.private,
 	}
 	raw, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
@@ -202,6 +272,7 @@ func (s *MemoryStore) GetUser(_ context.Context, uid string) (*domain.User, erro
 		return nil, ErrNotFound
 	}
 	u.HasPIN = u.PINHash != ""
+	u.HasPassword = u.PasswordHash != ""
 	return &u, nil
 }
 
@@ -213,6 +284,7 @@ func (s *MemoryStore) GetUserByEmail(_ context.Context, email string) (*domain.U
 		if strings.ToLower(u.Email) == target {
 			cp := u
 			cp.HasPIN = cp.PINHash != ""
+			cp.HasPassword = cp.PasswordHash != ""
 			return &cp, nil
 		}
 	}
@@ -224,6 +296,7 @@ func (s *MemoryStore) SaveUser(_ context.Context, user *domain.User) error {
 	defer s.mu.Unlock()
 	cp := *user
 	cp.HasPIN = cp.PINHash != ""
+	cp.HasPassword = cp.PasswordHash != ""
 	s.users[cp.UID] = cp
 	s.persistLocked()
 	return nil
@@ -237,6 +310,8 @@ func (s *MemoryStore) ListDevUsers(_ context.Context) ([]domain.User, error) {
 		cp := u
 		cp.HasPIN = cp.PINHash != ""
 		cp.PINHash = ""
+		cp.HasPassword = cp.PasswordHash != ""
+		cp.PasswordHash = ""
 		out = append(out, cp)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].DisplayName < out[j].DisplayName })
@@ -1466,5 +1541,477 @@ func (s *MemoryStore) RestoreItem(ctx context.Context, familyID, collection, id 
 	s.persistLocked()
 	s.mu.Unlock()
 	s.publish(familyID, collection, "restore", actor, "Data berhasil dipulihkan")
+	return nil
+}
+
+// --- Si Kecil (Tahap 1: Children & Pregnancy Visits) ---
+
+func (s *MemoryStore) ListChildren(_ context.Context, familyID string, includeDeleted bool) ([]domain.Child, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.Child, 0, len(fd.Children))
+	for _, ch := range fd.Children {
+		if includeDeleted || ch.DeletedAt == nil {
+			out = append(out, ch)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (s *MemoryStore) GetChild(_ context.Context, familyID, childID string) (*domain.Child, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		return nil, err
+	}
+	ch, ok := fd.Children[childID]
+	if !ok || ch.DeletedAt != nil {
+		return nil, ErrNotFound
+	}
+	cp := ch
+	return &cp, nil
+}
+
+func (s *MemoryStore) SaveChild(_ context.Context, familyID string, ch *domain.Child, actor *domain.Member, action string) error {
+	s.mu.Lock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	if fd.Children == nil {
+		fd.Children = make(map[string]domain.Child)
+	}
+	fd.Children[ch.ID] = *ch
+	s.persistLocked()
+	s.mu.Unlock()
+	s.publish(familyID, "children", action, actor, fmt.Sprintf("Profil Si Kecil %s diperbarui", ch.Name))
+	return nil
+}
+
+func (s *MemoryStore) ListPregnancyVisits(_ context.Context, familyID, childID string, includeDeleted bool) ([]domain.PregnancyVisit, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		return nil, err
+	}
+	byVisit := fd.PregnancyVisits[childID]
+	out := make([]domain.PregnancyVisit, 0, len(byVisit))
+	for _, v := range byVisit {
+		if includeDeleted || v.DeletedAt == nil {
+			out = append(out, v)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].VisitDate == out[j].VisitDate {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].VisitDate > out[j].VisitDate
+	})
+	return out, nil
+}
+
+func (s *MemoryStore) SavePregnancyVisit(_ context.Context, familyID, childID string, v *domain.PregnancyVisit, actor *domain.Member, action string) error {
+	s.mu.Lock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	if fd.PregnancyVisits == nil {
+		fd.PregnancyVisits = make(map[string]map[string]domain.PregnancyVisit)
+	}
+	if fd.PregnancyVisits[childID] == nil {
+		fd.PregnancyVisits[childID] = make(map[string]domain.PregnancyVisit)
+	}
+	fd.PregnancyVisits[childID][v.ID] = *v
+	s.persistLocked()
+	s.mu.Unlock()
+	s.publish(familyID, "pregnancyVisits", action, actor, fmt.Sprintf("Jadwal kontrol kehamilan %s", v.VisitDate))
+	return nil
+}
+
+// --- Si Kecil (Tahap 2: Activities & ASIP Stock FIFO) ---
+
+func (s *MemoryStore) ListChildActivities(_ context.Context, familyID, childID string, includeDeleted bool) ([]domain.ChildActivity, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		return nil, err
+	}
+	byAct := fd.ChildActivities[childID]
+	out := make([]domain.ChildActivity, 0, len(byAct))
+	for _, a := range byAct {
+		if includeDeleted || a.DeletedAt == nil {
+			out = append(out, a)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].StartedAt == out[j].StartedAt {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].StartedAt > out[j].StartedAt
+	})
+	return out, nil
+}
+
+func (s *MemoryStore) FindChildActivityByClientEventID(_ context.Context, familyID, childID, clientEventID string) (*domain.ChildActivity, error) {
+	if clientEventID == "" {
+		return nil, ErrNotFound
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range fd.ChildActivities[childID] {
+		if a.ClientEventID == clientEventID {
+			cp := a
+			return &cp, nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
+func (s *MemoryStore) SaveChildActivity(_ context.Context, familyID, childID string, act *domain.ChildActivity, actor *domain.Member, action string) error {
+	s.mu.Lock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	if fd.ChildActivities == nil {
+		fd.ChildActivities = make(map[string]map[string]domain.ChildActivity)
+	}
+	if fd.ChildActivities[childID] == nil {
+		fd.ChildActivities[childID] = make(map[string]domain.ChildActivity)
+	}
+	fd.ChildActivities[childID][act.ID] = *act
+	s.persistLocked()
+	s.mu.Unlock()
+	s.publish(familyID, "activities", action, actor, fmt.Sprintf("Aktivitas Si Kecil: %s", act.Kind))
+	return nil
+}
+
+func (s *MemoryStore) ListMilkStock(_ context.Context, familyID, childID string, includeDeleted bool) ([]domain.MilkStockBatch, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		return nil, err
+	}
+	byBatch := fd.MilkStock[childID]
+	out := make([]domain.MilkStockBatch, 0, len(byBatch))
+	for _, b := range byBatch {
+		if includeDeleted || b.DeletedAt == nil {
+			out = append(out, b)
+		}
+	}
+	// FIFO order: available batches oldest first, then used batches newest first
+	sort.Slice(out, func(i, j int) bool {
+		iAvail := out[i].Status == "available" && out[i].RemainingMl > 0
+		jAvail := out[j].Status == "available" && out[j].RemainingMl > 0
+		if iAvail != jAvail {
+			return iAvail
+		}
+		if iAvail {
+			return out[i].PumpedAt < out[j].PumpedAt
+		}
+		return out[i].PumpedAt > out[j].PumpedAt
+	})
+	return out, nil
+}
+
+func (s *MemoryStore) SaveMilkStock(_ context.Context, familyID, childID string, batch *domain.MilkStockBatch, actor *domain.Member, action string) error {
+	s.mu.Lock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	if fd.MilkStock == nil {
+		fd.MilkStock = make(map[string]map[string]domain.MilkStockBatch)
+	}
+	if fd.MilkStock[childID] == nil {
+		fd.MilkStock[childID] = make(map[string]domain.MilkStockBatch)
+	}
+	fd.MilkStock[childID][batch.ID] = *batch
+	s.persistLocked()
+	s.mu.Unlock()
+	s.publish(familyID, "milkStock", action, actor, fmt.Sprintf("Stok ASIP diperbarui (%d ml)", batch.RemainingMl))
+	return nil
+}
+
+// --- Si Kecil (Tahap 3: Growth & Immunizations) ---
+
+func (s *MemoryStore) ListGrowthRecords(_ context.Context, familyID, childID string, includeDeleted bool) ([]domain.GrowthRecord, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		return nil, err
+	}
+	byRec := fd.GrowthRecords[childID]
+	out := make([]domain.GrowthRecord, 0, len(byRec))
+	for _, r := range byRec {
+		if includeDeleted || r.DeletedAt == nil {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].MeasuredAt == out[j].MeasuredAt {
+			return out[i].CreatedAt.Before(out[j].CreatedAt)
+		}
+		return out[i].MeasuredAt < out[j].MeasuredAt
+	})
+	return out, nil
+}
+
+func (s *MemoryStore) SaveGrowthRecord(_ context.Context, familyID, childID string, rec *domain.GrowthRecord, actor *domain.Member, action string) error {
+	s.mu.Lock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	if fd.GrowthRecords == nil {
+		fd.GrowthRecords = make(map[string]map[string]domain.GrowthRecord)
+	}
+	if fd.GrowthRecords[childID] == nil {
+		fd.GrowthRecords[childID] = make(map[string]domain.GrowthRecord)
+	}
+	fd.GrowthRecords[childID][rec.ID] = *rec
+	s.persistLocked()
+	s.mu.Unlock()
+	s.publish(familyID, "growth", action, actor, fmt.Sprintf("Pengukuran tumbuh kembang (%s)", rec.MeasuredAt))
+	return nil
+}
+
+func (s *MemoryStore) ListImmunizations(_ context.Context, familyID, childID string, includeDeleted bool) ([]domain.ImmunizationRecord, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		return nil, err
+	}
+	byImm := fd.Immunizations[childID]
+	out := make([]domain.ImmunizationRecord, 0, len(byImm))
+	for _, im := range byImm {
+		if includeDeleted || im.DeletedAt == nil {
+			out = append(out, im)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].RecommendedAgeMonths != out[j].RecommendedAgeMonths {
+			return out[i].RecommendedAgeMonths < out[j].RecommendedAgeMonths
+		}
+		if out[i].DueDate != out[j].DueDate {
+			return out[i].DueDate < out[j].DueDate
+		}
+		return out[i].VaccineName < out[j].VaccineName
+	})
+	return out, nil
+}
+
+func (s *MemoryStore) SaveImmunization(_ context.Context, familyID, childID string, imm *domain.ImmunizationRecord, actor *domain.Member, action string) error {
+	s.mu.Lock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	if fd.Immunizations == nil {
+		fd.Immunizations = make(map[string]map[string]domain.ImmunizationRecord)
+	}
+	if fd.Immunizations[childID] == nil {
+		fd.Immunizations[childID] = make(map[string]domain.ImmunizationRecord)
+	}
+	fd.Immunizations[childID][imm.ID] = *imm
+	s.persistLocked()
+	s.mu.Unlock()
+	s.publish(familyID, "immunizations", action, actor, fmt.Sprintf("Imunisasi: %s", imm.VaccineName))
+	return nil
+}
+
+// --- Si Kecil (Tahap 4: Meals, Milestones, Health Records & Documents) ---
+
+func (s *MemoryStore) ListChildMeals(_ context.Context, familyID, childID string, includeDeleted bool) ([]domain.ChildMeal, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		return nil, err
+	}
+	byID := fd.ChildMeals[childID]
+	out := make([]domain.ChildMeal, 0, len(byID))
+	for _, m := range byID {
+		if includeDeleted || m.DeletedAt == nil {
+			out = append(out, m)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Date == out[j].Date {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].Date > out[j].Date
+	})
+	return out, nil
+}
+
+func (s *MemoryStore) SaveChildMeal(_ context.Context, familyID, childID string, m *domain.ChildMeal, actor *domain.Member, action string) error {
+	s.mu.Lock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	if fd.ChildMeals == nil {
+		fd.ChildMeals = make(map[string]map[string]domain.ChildMeal)
+	}
+	if fd.ChildMeals[childID] == nil {
+		fd.ChildMeals[childID] = make(map[string]domain.ChildMeal)
+	}
+	fd.ChildMeals[childID][m.ID] = *m
+	s.persistLocked()
+	s.mu.Unlock()
+	s.publish(familyID, "meals", action, actor, fmt.Sprintf("MPASI: %s", m.Title))
+	return nil
+}
+
+func (s *MemoryStore) ListChildMilestones(_ context.Context, familyID, childID string, includeDeleted bool) ([]domain.ChildMilestone, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		return nil, err
+	}
+	byID := fd.ChildMilestones[childID]
+	out := make([]domain.ChildMilestone, 0, len(byID))
+	for _, ms := range byID {
+		if includeDeleted || ms.DeletedAt == nil {
+			out = append(out, ms)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Date == out[j].Date {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].Date > out[j].Date
+	})
+	return out, nil
+}
+
+func (s *MemoryStore) SaveChildMilestone(_ context.Context, familyID, childID string, ms *domain.ChildMilestone, actor *domain.Member, action string) error {
+	s.mu.Lock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	if fd.ChildMilestones == nil {
+		fd.ChildMilestones = make(map[string]map[string]domain.ChildMilestone)
+	}
+	if fd.ChildMilestones[childID] == nil {
+		fd.ChildMilestones[childID] = make(map[string]domain.ChildMilestone)
+	}
+	fd.ChildMilestones[childID][ms.ID] = *ms
+	s.persistLocked()
+	s.mu.Unlock()
+	s.publish(familyID, "milestones", action, actor, fmt.Sprintf("Momen Si Kecil: %s", ms.Title))
+	return nil
+}
+
+func (s *MemoryStore) ListChildHealthRecords(_ context.Context, familyID, childID string, includeDeleted bool) ([]domain.ChildHealthRecord, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		return nil, err
+	}
+	byID := fd.ChildHealthRecords[childID]
+	out := make([]domain.ChildHealthRecord, 0, len(byID))
+	for _, hr := range byID {
+		if includeDeleted || hr.DeletedAt == nil {
+			out = append(out, hr)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Date == out[j].Date {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].Date > out[j].Date
+	})
+	return out, nil
+}
+
+func (s *MemoryStore) SaveChildHealthRecord(_ context.Context, familyID, childID string, hr *domain.ChildHealthRecord, actor *domain.Member, action string) error {
+	s.mu.Lock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	if fd.ChildHealthRecords == nil {
+		fd.ChildHealthRecords = make(map[string]map[string]domain.ChildHealthRecord)
+	}
+	if fd.ChildHealthRecords[childID] == nil {
+		fd.ChildHealthRecords[childID] = make(map[string]domain.ChildHealthRecord)
+	}
+	fd.ChildHealthRecords[childID][hr.ID] = *hr
+	s.persistLocked()
+	s.mu.Unlock()
+	s.publish(familyID, "healthRecords", action, actor, fmt.Sprintf("Kesehatan Si Kecil: %s", hr.Title))
+	return nil
+}
+
+func (s *MemoryStore) ListChildDocuments(_ context.Context, familyID, childID string, includeDeleted bool) ([]domain.ChildDocument, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		return nil, err
+	}
+	byID := fd.ChildDocuments[childID]
+	out := make([]domain.ChildDocument, 0, len(byID))
+	for _, d := range byID {
+		if includeDeleted || d.DeletedAt == nil {
+			out = append(out, d)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].DocType != out[j].DocType {
+			return out[i].DocType < out[j].DocType
+		}
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
+	return out, nil
+}
+
+func (s *MemoryStore) SaveChildDocument(_ context.Context, familyID, childID string, doc *domain.ChildDocument, actor *domain.Member, action string) error {
+	s.mu.Lock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	if fd.ChildDocuments == nil {
+		fd.ChildDocuments = make(map[string]map[string]domain.ChildDocument)
+	}
+	if fd.ChildDocuments[childID] == nil {
+		fd.ChildDocuments[childID] = make(map[string]domain.ChildDocument)
+	}
+	fd.ChildDocuments[childID][doc.ID] = *doc
+	s.persistLocked()
+	s.mu.Unlock()
+	s.publish(familyID, "documents", action, actor, fmt.Sprintf("Dokumen Si Kecil: %s", doc.Title))
 	return nil
 }

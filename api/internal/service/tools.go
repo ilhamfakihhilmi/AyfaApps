@@ -3,9 +3,12 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -18,12 +21,21 @@ import (
 )
 
 type ToolsService struct {
-	store   repository.Store
-	finance *FinanceService
+	store        repository.Store
+	finance      *FinanceService
+	geminiAPIKey string
 }
 
-func NewToolsService(store repository.Store, finance *FinanceService) *ToolsService {
-	return &ToolsService{store: store, finance: finance}
+func NewToolsService(store repository.Store, finance *FinanceService, geminiAPIKey string) *ToolsService {
+	return &ToolsService{
+		store:        store,
+		finance:      finance,
+		geminiAPIKey: strings.TrimSpace(geminiAPIKey),
+	}
+}
+
+func (s *ToolsService) HasVisionAI() bool {
+	return s.geminiAPIKey != ""
 }
 
 type DraftTransaction struct {
@@ -32,12 +44,23 @@ type DraftTransaction struct {
 	WalletID             string `json:"walletId"`
 	WalletName           string `json:"walletName,omitempty"`
 	ToWalletID           string `json:"toWalletId,omitempty"`
+	ToWalletName         string `json:"toWalletName,omitempty"`
 	Category             string `json:"category"`
 	AllocationGroup      string `json:"allocationGroup"`
 	Amount               int64  `json:"amount"`
 	Note                 string `json:"note"`
 	Date                 string `json:"date"`
+	ExtractionSource     string `json:"extractionSource,omitempty"`
+	RawText              string `json:"rawText,omitempty"`
 	RequiresConfirmation bool   `json:"requiresConfirmation"`
+}
+
+type ReceiptInput struct {
+	Filename   string
+	MimeType   string
+	ImageBytes []byte
+	TextHint   string
+	OCRText    string
 }
 
 type AIChatResponse struct {
@@ -46,42 +69,198 @@ type AIChatResponse struct {
 	RequiresConfirmation bool              `json:"requiresConfirmation"`
 }
 
-var amountRegex = regexp.MustCompile(`(?i)(?:rp\.?\s*)?(\d+(?:[.,]\d{3})*(?:[.,]\d+)?)\s*(juta|jt|ribu|rb|k)?`)
+var (
+	amountRegex = regexp.MustCompile(`(?i)(?:rp\.?\s*)?(\d+(?:[.,]\d{3})*(?:[.,]\d+)?)\s*(juta|jt|ribu|rb|k)?`)
+	idWordNums  = map[string]int64{
+		"nol": 0, "satu": 1, "se": 1, "dua": 2, "tiga": 3, "empat": 4,
+		"lima": 5, "enam": 6, "tujuh": 7, "delapan": 8, "sembilan": 9,
+		"sepuluh": 10, "sebelas": 11, "seratus": 100, "seribu": 1000, "sejuta": 1000000,
+	}
+	idWordMultipliers = map[string]bool{
+		"belas": true, "puluh": true, "ratus": true, "ribu": true, "juta": true, "setengah": true,
+	}
+)
+
+func parseSpokenIndonesianAmount(text string) int64 {
+	words := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+	})
+	var best int64
+	i := 0
+	for i < len(words) {
+		w := words[i]
+		if _, ok := idWordNums[w]; !ok && !idWordMultipliers[w] {
+			i++
+			continue
+		}
+		var total, current int64
+		matched := false
+		for i < len(words) {
+			tok := words[i]
+			if v, ok := idWordNums[tok]; ok {
+				if tok == "seribu" {
+					total += 1000
+					current = 0
+				} else if tok == "sejuta" {
+					total += 1000000
+					current = 0
+				} else if tok == "seratus" {
+					current += 100
+				} else {
+					current += v
+				}
+				matched = true
+				i++
+				continue
+			}
+			switch tok {
+			case "belas":
+				if current == 0 {
+					current = 10
+				} else {
+					current += 10
+				}
+				matched = true
+				i++
+			case "puluh":
+				if current == 0 {
+					current = 10
+				} else {
+					hundreds := (current / 100) * 100
+					rem := current % 100
+					if rem == 0 {
+						rem = 1
+					}
+					current = hundreds + rem*10
+				}
+				matched = true
+				i++
+			case "ratus":
+				if current == 0 {
+					current = 100
+				} else {
+					current *= 100
+				}
+				matched = true
+				i++
+			case "setengah":
+				// e.g. "dua setengah juta" -> 2.500.000, "setengah juta" -> 500.000
+				if i+1 < len(words) && words[i+1] == "juta" {
+					total += current*1000000 + 500000
+					current = 0
+					i += 2
+					matched = true
+					continue
+				}
+				if i+1 < len(words) && words[i+1] == "ribu" {
+					total += current*1000 + 500
+					current = 0
+					i += 2
+					matched = true
+					continue
+				}
+				i++
+			case "ribu":
+				if current == 0 {
+					current = 1
+				}
+				total += current * 1000
+				current = 0
+				matched = true
+				i++
+			case "juta":
+				if current == 0 {
+					current = 1
+				}
+				total += current * 1000000
+				current = 0
+				matched = true
+				i++
+			default:
+				goto endRun
+			}
+		}
+	endRun:
+		val := total + current
+		if matched && val > best {
+			best = val
+		}
+	}
+	return best
+}
 
 func parseIndonesianAmount(text string) int64 {
 	m := amountRegex.FindStringSubmatch(text)
-	if len(m) < 2 {
-		return 0
-	}
-	numStr := strings.TrimSpace(m[1])
-	unit := ""
-	if len(m) >= 3 {
-		unit = strings.ToLower(m[2])
-	}
-	// Convert using integer arithmetic only.
-	if unit == "jt" || unit == "juta" {
-		if strings.ContainsAny(numStr, ".,") {
-			parts := regexp.MustCompile(`[.,]`).Split(numStr, 2)
-			whole, _ := strconv.ParseInt(parts[0], 10, 64)
-			fracStr := parts[1]
-			var mult int64 = 1000000
-			fracVal, _ := strconv.ParseInt(fracStr, 10, 64)
-			for i := 0; i < len(fracStr); i++ {
-				mult /= 10
-			}
-			return whole*1000000 + fracVal*mult
+	if len(m) >= 2 {
+		numStr := strings.TrimSpace(m[1])
+		unit := ""
+		if len(m) >= 3 {
+			unit = strings.ToLower(m[2])
 		}
-		whole, _ := strconv.ParseInt(numStr, 10, 64)
-		return whole * 1000000
-	}
-	if unit == "rb" || unit == "ribu" || unit == "k" {
+		// Convert using integer arithmetic only.
+		if unit == "jt" || unit == "juta" {
+			if strings.ContainsAny(numStr, ".,") {
+				parts := regexp.MustCompile(`[.,]`).Split(numStr, 2)
+				whole, _ := strconv.ParseInt(parts[0], 10, 64)
+				fracStr := parts[1]
+				var mult int64 = 1000000
+				fracVal, _ := strconv.ParseInt(fracStr, 10, 64)
+				for i := 0; i < len(fracStr); i++ {
+					mult /= 10
+				}
+				return whole*1000000 + fracVal*mult
+			}
+			whole, _ := strconv.ParseInt(numStr, 10, 64)
+			return whole * 1000000
+		}
+		if unit == "rb" || unit == "ribu" || unit == "k" {
+			if strings.ContainsAny(numStr, ".,") {
+				parts := regexp.MustCompile(`[.,]`).Split(numStr, 2)
+				if len(parts[1]) <= 2 {
+					whole, _ := strconv.ParseInt(parts[0], 10, 64)
+					var mult int64 = 1000
+					fracVal, _ := strconv.ParseInt(parts[1], 10, 64)
+					for i := 0; i < len(parts[1]); i++ {
+						mult /= 10
+					}
+					return whole*1000 + fracVal*mult
+				}
+			}
+			clean := strings.ReplaceAll(strings.ReplaceAll(numStr, ".", ""), ",", "")
+			whole, _ := strconv.ParseInt(clean, 10, 64)
+			return whole * 1000
+		}
 		clean := strings.ReplaceAll(strings.ReplaceAll(numStr, ".", ""), ",", "")
-		whole, _ := strconv.ParseInt(clean, 10, 64)
-		return whole * 1000
+		val, _ := strconv.ParseInt(clean, 10, 64)
+		if val >= 100 {
+			return val
+		}
+		if spoken := parseSpokenIndonesianAmount(text); spoken >= 100 {
+			return spoken
+		}
+		return val
 	}
-	clean := strings.ReplaceAll(strings.ReplaceAll(numStr, ".", ""), ",", "")
-	val, _ := strconv.ParseInt(clean, 10, 64)
-	return val
+	return parseSpokenIndonesianAmount(text)
+}
+
+func parseRelativeDate(text string, now time.Time) string {
+	lower := strings.ToLower(text)
+	if strings.Contains(lower, "kemarin") {
+		return now.AddDate(0, 0, -1).Format("2006-01-02")
+	}
+	if strings.Contains(lower, "lusa") {
+		return now.AddDate(0, 0, 2).Format("2006-01-02")
+	}
+	daysAgoRe := regexp.MustCompile(`(\d+)\s+hari\s+(?:yang\s+)?lalu`)
+	if m := daysAgoRe.FindStringSubmatch(lower); len(m) == 2 {
+		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 && n <= 60 {
+			return now.AddDate(0, 0, -n).Format("2006-01-02")
+		}
+	}
+	if strings.Contains(lower, "dua hari lalu") || strings.Contains(lower, "dua hari yang lalu") {
+		return now.AddDate(0, 0, -2).Format("2006-01-02")
+	}
+	return extractReceiptDate(text)
 }
 
 func formatRupiahSimple(v int64) string {
@@ -132,55 +311,66 @@ func (s *ToolsService) AIChat(ctx context.Context, familyID, message string) (*A
 	amount := parseIndonesianAmount(msg)
 	if amount > 0 && len(wallets) > 0 {
 		txType := "expense"
-		category := "Belanja & Kebutuhan"
+		category := "Belanja Bulanan"
 		alloc := "needs"
-		if strings.Contains(lower, "gaji") || strings.Contains(lower, "bonus") || strings.Contains(lower, "pemasukan") || strings.Contains(lower, "jual") || strings.Contains(lower, "omzet") || strings.Contains(lower, "terima") {
-			txType = "income"
-			category = "Pemasukan"
-		} else if strings.Contains(lower, "transfer") || strings.Contains(lower, "pindah") || strings.Contains(lower, "sisih") {
+		if strings.Contains(lower, "transfer") || strings.Contains(lower, "pindah") || strings.Contains(lower, "sisih") || strings.Contains(lower, "top up") || strings.Contains(lower, "topup") {
 			txType = "transfer"
 			category = "Transfer"
 			alloc = "savings"
-		} else if strings.Contains(lower, "kopi") || strings.Contains(lower, "makan") || strings.Contains(lower, "nongkrong") || strings.Contains(lower, "resto") {
+		} else if strings.Contains(lower, "gaji") || strings.Contains(lower, "bonus") || strings.Contains(lower, "pemasukan") || strings.Contains(lower, "uang masuk") || strings.Contains(lower, "dana masuk") || strings.Contains(lower, "jual") || strings.Contains(lower, "omzet") || strings.Contains(lower, "terima") || strings.Contains(lower, "masuk") {
+			txType = "income"
+			if strings.Contains(lower, "gaji") {
+				category = "Gaji"
+			} else if strings.Contains(lower, "bonus") {
+				category = "Bonus"
+			} else if strings.Contains(lower, "jual") || strings.Contains(lower, "omzet") {
+				category = "Penjualan"
+			} else if strings.Contains(lower, "dividen") || strings.Contains(lower, "bunga") || strings.Contains(lower, "investasi") {
+				category = "Hasil Investasi"
+			} else {
+				category = "Pemasukan Lainnya"
+			}
+		} else if strings.Contains(lower, "kopi") || strings.Contains(lower, "makan") || strings.Contains(lower, "nongkrong") || strings.Contains(lower, "resto") || strings.Contains(lower, "bakso") || strings.Contains(lower, "sarapan") || strings.Contains(lower, "jajan") {
 			category = "Makan & Kopi"
 			alloc = "wants"
-		} else if strings.Contains(lower, "bensin") || strings.Contains(lower, "tol") || strings.Contains(lower, "ojol") || strings.Contains(lower, "transport") {
+		} else if strings.Contains(lower, "bensin") || strings.Contains(lower, "tol") || strings.Contains(lower, "ojol") || strings.Contains(lower, "transport") || strings.Contains(lower, "parkir") || strings.Contains(lower, "grab") || strings.Contains(lower, "gojek") {
 			category = "Transportasi"
-		} else if strings.Contains(lower, "listrik") || strings.Contains(lower, "internet") || strings.Contains(lower, "pln") || strings.Contains(lower, "wifi") {
+		} else if strings.Contains(lower, "listrik") || strings.Contains(lower, "internet") || strings.Contains(lower, "pln") || strings.Contains(lower, "wifi") || strings.Contains(lower, "pdam") || strings.Contains(lower, "pulsa") {
 			category = "Tagihan Utilitas"
+		} else if strings.Contains(lower, "obat") || strings.Contains(lower, "dokter") || strings.Contains(lower, "apotek") || strings.Contains(lower, "klinik") || strings.Contains(lower, "kesehatan") {
+			category = "Kesehatan"
+		} else if strings.Contains(lower, "sekolah") || strings.Contains(lower, "spp") || strings.Contains(lower, "susu") || strings.Contains(lower, "popok") || strings.Contains(lower, "anak") {
+			category = "Anak & Sekolah"
+		} else if strings.Contains(lower, "bahan") {
+			category = "Bahan Baku"
+		} else if strings.Contains(lower, "nonton") || strings.Contains(lower, "bioskop") || strings.Contains(lower, "liburan") || strings.Contains(lower, "hiburan") || strings.Contains(lower, "mainan") {
+			category = "Hiburan Keluarga"
+			alloc = "wants"
 		}
 
+		srcW, dstW := detectWallets(msg, wallets)
 		chosen := wallets[0]
-		toWallet := ""
-		for _, w := range wallets {
-			wn := strings.ToLower(w.Name)
-			if strings.Contains(lower, "gopay") && strings.Contains(wn, "gopay") {
-				chosen = w
-				break
-			}
-			if strings.Contains(lower, "bca") && strings.Contains(wn, "bca") {
-				chosen = w
-				break
-			}
-			if strings.Contains(lower, "usaha") && strings.Contains(wn, "usaha") {
-				chosen = w
-				break
-			}
-			if strings.Contains(lower, "tabungan") && strings.Contains(wn, "tabungan") {
-				chosen = w
-				break
-			}
+		if srcW != nil {
+			chosen = *srcW
 		}
+		toWallet := ""
+		toWalletName := ""
 		if txType == "transfer" && len(wallets) > 1 {
-			for _, w := range wallets {
-				if w.ID != chosen.ID {
-					toWallet = w.ID
-					break
+			if dstW != nil && dstW.ID != chosen.ID {
+				toWallet = dstW.ID
+				toWalletName = dstW.Name
+			} else {
+				for _, w := range wallets {
+					if w.ID != chosen.ID {
+						toWallet = w.ID
+						toWalletName = w.Name
+						break
+					}
 				}
 			}
 		}
 		book := "keluarga"
-		if strings.Contains(lower, "usaha") || strings.Contains(lower, "bahan") || strings.Contains(lower, "kue") {
+		if strings.Contains(lower, "usaha") || strings.Contains(lower, "bahan") || strings.Contains(lower, "kue") || strings.Contains(lower, "jualan") || strings.Contains(lower, "omzet") {
 			book = "usaha"
 		}
 
@@ -190,11 +380,12 @@ func (s *ToolsService) AIChat(ctx context.Context, familyID, message string) (*A
 			WalletID:             chosen.ID,
 			WalletName:           chosen.Name,
 			ToWalletID:           toWallet,
+			ToWalletName:         toWalletName,
 			Category:             category,
 			AllocationGroup:      alloc,
 			Amount:               amount,
 			Note:                 msg,
-			Date:                 time.Now().Format("2006-01-02"),
+			Date:                 parseRelativeDate(msg, time.Now()),
 			RequiresConfirmation: true,
 		}
 		return &AIChatResponse{
@@ -210,54 +401,593 @@ func (s *ToolsService) AIChat(ctx context.Context, familyID, message string) (*A
 	}, nil
 }
 
-func (s *ToolsService) ParseReceipt(ctx context.Context, familyID, filename, textHint string) (*DraftTransaction, error) {
+var (
+	currencyAmountRegex = regexp.MustCompile(`(?i)(?:rp\.?|idr)\s*([\d.,]+)`)
+	plainNumberRegex    = regexp.MustCompile(`\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?`)
+	isoDateRegex        = regexp.MustCompile(`\b(20\d{2})[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])\b`)
+	dmyDateRegex        = regexp.MustCompile(`\b(0?[1-9]|[12]\d|3[01])[/-](0?[1-9]|1[0-2])[/-](20\d{2})\b`)
+	monthNameDateRegex  = regexp.MustCompile(`(?i)\b(0?[1-9]|[12]\d|3[01])\s+(jan|januari|january|feb|februari|february|mar|maret|march|apr|april|mei|may|jun|juni|june|jul|juli|july|agu|agustus|aug|august|sep|sept|september|okt|oktober|oct|october|nov|november|des|desember|dec|december)\s+(20\d{2})\b`)
+	beneficiaryRegex    = regexp.MustCompile(`(?i)(?:nama\s+penerima|penerima|tujuan|merchant|bayar\s+ke|ke\s*:)\s*[:\-]?\s*(.+)`)
+	walletStopWords     = map[string]bool{
+		"kas": true, "harian": true, "keluarga": true, "bersama": true,
+		"bank": true, "rekening": true, "dompet": true, "akun": true,
+		"kue": true, "utama": true, "saldo": true,
+	}
+	idMonthMap = map[string]int{
+		"jan": 1, "januari": 1, "january": 1,
+		"feb": 2, "februari": 2, "february": 2,
+		"mar": 3, "maret": 3, "march": 3,
+		"apr": 4, "april": 4,
+		"mei": 5, "may": 5,
+		"jun": 6, "juni": 6, "june": 6,
+		"jul": 7, "juli": 7, "july": 7,
+		"agu": 8, "agustus": 8, "aug": 8, "august": 8,
+		"sep": 9, "sept": 9, "september": 9,
+		"okt": 10, "oktober": 10, "oct": 10, "october": 10,
+		"nov": 11, "november": 11,
+		"des": 12, "desember": 12, "dec": 12, "december": 12,
+	}
+	receiptAmountKeywords = []string{
+		"total bayar", "total transaksi", "total pembayaran", "total",
+		"nominal", "jumlah transfer", "jumlah", "amount", "subtotal",
+		"pembayaran", "transfer",
+	}
+)
+
+func parseMoneyToken(raw string) int64 {
+	s := strings.TrimSpace(raw)
+	s = strings.Trim(s, "., ")
+	if s == "" {
+		return 0
+	}
+	// Strip trailing decimal cents like ,00 or .00
+	if len(s) > 3 && (s[len(s)-3] == ',' || s[len(s)-3] == '.') {
+		tail := s[len(s)-2:]
+		if tail[0] >= '0' && tail[0] <= '9' && tail[1] >= '0' && tail[1] <= '9' {
+			s = s[:len(s)-3]
+		}
+	}
+	digits := strings.ReplaceAll(strings.ReplaceAll(s, ".", ""), ",", "")
+	if len(digits) == 0 || len(digits) >= 10 {
+		return 0
+	}
+	val, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil || val < 100 || val > 1000000000 {
+		return 0
+	}
+	return val
+}
+
+func stripDates(line string) string {
+	s := isoDateRegex.ReplaceAllString(line, " ")
+	s = dmyDateRegex.ReplaceAllString(s, " ")
+	return monthNameDateRegex.ReplaceAllString(s, " ")
+}
+
+func extractReceiptAmount(text string) int64 {
+	lines := strings.Split(text, "\n")
+	// Priority 1: lines containing total/amount keywords
+	for _, line := range lines {
+		lower := strings.ToLower(line)
+		hasKW := false
+		for _, kw := range receiptAmountKeywords {
+			if strings.Contains(lower, kw) {
+				hasKW = true
+				break
+			}
+		}
+		if !hasKW {
+			continue
+		}
+		cleaned := stripDates(line)
+		if cm := currencyAmountRegex.FindStringSubmatch(cleaned); len(cm) >= 2 {
+			if v := parseMoneyToken(cm[1]); v > 0 {
+				return v
+			}
+		}
+		matches := plainNumberRegex.FindAllString(cleaned, -1)
+		for i := len(matches) - 1; i >= 0; i-- {
+			if v := parseMoneyToken(matches[i]); v > 0 {
+				return v
+			}
+		}
+	}
+	// Priority 2: explicit currency-prefixed amounts (Rp / IDR)
+	for _, line := range lines {
+		cleaned := stripDates(line)
+		for _, cm := range currencyAmountRegex.FindAllStringSubmatch(cleaned, -1) {
+			if len(cm) >= 2 {
+				if v := parseMoneyToken(cm[1]); v > 0 {
+					return v
+				}
+			}
+		}
+	}
+	// Priority 3: Indonesian shorthand hint (e.g., "125rb", "1,5jt")
+	cleanedAll := stripDates(text)
+	if m := amountRegex.FindStringSubmatch(cleanedAll); len(m) >= 3 && strings.TrimSpace(m[2]) != "" {
+		if v := parseIndonesianAmount(m[0]); v >= 100 && v <= 1000000000 {
+			return v
+		}
+	}
+	return 0
+}
+
+func extractReceiptDate(text string) string {
+	if m := isoDateRegex.FindStringSubmatch(text); len(m) == 4 {
+		y, _ := strconv.Atoi(m[1])
+		mo, _ := strconv.Atoi(m[2])
+		d, _ := strconv.Atoi(m[3])
+		if y >= 2000 && y <= 2100 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31 {
+			return fmt.Sprintf("%04d-%02d-%02d", y, mo, d)
+		}
+	}
+	if m := dmyDateRegex.FindStringSubmatch(text); len(m) == 4 {
+		d, _ := strconv.Atoi(m[1])
+		mo, _ := strconv.Atoi(m[2])
+		y, _ := strconv.Atoi(m[3])
+		if y >= 2000 && y <= 2100 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31 {
+			return fmt.Sprintf("%04d-%02d-%02d", y, mo, d)
+		}
+	}
+	if m := monthNameDateRegex.FindStringSubmatch(text); len(m) == 4 {
+		d, _ := strconv.Atoi(m[1])
+		mo := idMonthMap[strings.ToLower(m[2])]
+		y, _ := strconv.Atoi(m[3])
+		if y >= 2000 && y <= 2100 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31 {
+			return fmt.Sprintf("%04d-%02d-%02d", y, mo, d)
+		}
+	}
+	return time.Now().Format("2006-01-02")
+}
+
+func walletKeywords(w domain.Wallet) []string {
+	words := strings.FieldsFunc(strings.ToLower(w.Name), func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+	})
+	var out []string
+	for _, wd := range words {
+		if len(wd) < 3 || walletStopWords[wd] {
+			continue
+		}
+		out = append(out, wd)
+	}
+	return out
+}
+
+func matchWalletInText(text string, wallets []domain.Wallet, excludeID string) *domain.Wallet {
+	lower := strings.ToLower(text)
+	for i := range wallets {
+		w := &wallets[i]
+		if w.ID == excludeID {
+			continue
+		}
+		for _, kw := range walletKeywords(*w) {
+			re := regexp.MustCompile(`\b` + regexp.QuoteMeta(kw) + `\b`)
+			if re.MatchString(lower) {
+				return w
+			}
+		}
+	}
+	return nil
+}
+
+func detectWallets(text string, wallets []domain.Wallet) (src, dst *domain.Wallet) {
+	if len(wallets) == 0 {
+		return nil, nil
+	}
+	lines := strings.Split(text, "\n")
+	for _, line := range lines {
+		ll := strings.ToLower(strings.TrimSpace(line))
+		if ll == "" {
+			continue
+		}
+		if strings.Contains(ll, "dari") || strings.Contains(ll, "sumber") || strings.Contains(ll, "from") {
+			if src == nil {
+				src = matchWalletInText(line, wallets, "")
+			}
+		} else if strings.Contains(ll, "top up") || strings.Contains(ll, "topup") || strings.HasPrefix(ll, "ke") || strings.Contains(ll, "tujuan") || strings.Contains(ll, "penerima") {
+			if dst == nil {
+				excl := ""
+				if src != nil {
+					excl = src.ID
+				}
+				dst = matchWalletInText(line, wallets, excl)
+			}
+		}
+	}
+	// Fallback scan in appearance order across text
+	lower := strings.ToLower(text)
+	type hit struct {
+		pos int
+		w   *domain.Wallet
+	}
+	var hits []hit
+	seen := make(map[string]bool)
+	for i := range wallets {
+		w := &wallets[i]
+		best := -1
+		for _, kw := range walletKeywords(*w) {
+			re := regexp.MustCompile(`\b` + regexp.QuoteMeta(kw) + `\b`)
+			if loc := re.FindStringIndex(lower); loc != nil {
+				if best == -1 || loc[0] < best {
+					best = loc[0]
+				}
+			}
+		}
+		if best >= 0 && !seen[w.ID] {
+			seen[w.ID] = true
+			hits = append(hits, hit{pos: best, w: w})
+		}
+	}
+	// Sort hits by position (simple insertion sort for small wallet lists)
+	for i := 1; i < len(hits); i++ {
+		for j := i; j > 0 && hits[j].pos < hits[j-1].pos; j-- {
+			hits[j], hits[j-1] = hits[j-1], hits[j]
+		}
+	}
+	for _, h := range hits {
+		if src == nil && (dst == nil || dst.ID != h.w.ID) {
+			src = h.w
+		} else if dst == nil && (src == nil || src.ID != h.w.ID) {
+			dst = h.w
+		}
+	}
+	if src == nil && dst != nil {
+		src, dst = dst, nil
+	}
+	if src == nil {
+		src = &wallets[0]
+	}
+	return src, dst
+}
+
+func extractBeneficiary(text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		if m := beneficiaryRegex.FindStringSubmatch(strings.TrimSpace(line)); len(m) >= 2 {
+			val := strings.TrimSpace(strings.Trim(m[1], ":- "))
+			if len(val) >= 2 && len(val) <= 60 {
+				return val
+			}
+		}
+	}
+	return ""
+}
+
+func trimSnippet(text string, maxLen int) string {
+	s := strings.Join(strings.Fields(text), " ")
+	if len(s) > maxLen {
+		return s[:maxLen] + "..."
+	}
+	return s
+}
+
+func (s *ToolsService) parseReceiptWithGemini(ctx context.Context, in ReceiptInput, wallets []domain.Wallet) (*DraftTransaction, error) {
+	if s.geminiAPIKey == "" || len(in.ImageBytes) == 0 {
+		return nil, fmt.Errorf("gemini vision tidak aktif")
+	}
+	mime := strings.TrimSpace(in.MimeType)
+	if mime == "" {
+		mime = "image/jpeg"
+	}
+	walletNames := make([]string, 0, len(wallets))
+	for _, w := range wallets {
+		walletNames = append(walletNames, w.Name)
+	}
+	prompt := fmt.Sprintf(
+		"Ekstrak informasi transaksi dari gambar struk belanja atau bukti transfer m-banking Indonesia ini. Daftar wallet keluarga yang tersedia: %s. "+
+			"Kembalikan JSON dengan field: type ('expense'|'income'|'transfer'), book ('keluarga'|'usaha'), amount (integer rupiah tanpa titik/koma, 0 jika tidak terbaca), "+
+			"date ('YYYY-MM-DD' jika terlihat atau kosong), category (singkat Bahasa Indonesia), allocationGroup ('needs'|'wants'|'savings'), "+
+			"walletHint (nama wallet sumber yang paling cocok dari daftar atau bank yang terlihat), toWalletHint (nama wallet tujuan jika transfer antar wallet keluarga, selain itu kosong), "+
+			"note (nama penerima/merchant/ringkasan singkat). Jangan mengarang nominal jika tidak terbaca.",
+		strings.Join(walletNames, ", "),
+	)
+	if strings.TrimSpace(in.TextHint) != "" {
+		prompt += " Petunjuk tambahan dari pengguna: " + in.TextHint
+	}
+
+	reqBody := map[string]any{
+		"contents": []map[string]any{
+			{
+				"parts": []map[string]any{
+					{"text": prompt},
+					{
+						"inline_data": map[string]any{
+							"mime_type": mime,
+							"data":      base64.StdEncoding.EncodeToString(in.ImageBytes),
+						},
+					},
+				},
+			},
+		},
+		"generationConfig": map[string]any{
+			"responseMimeType": "application/json",
+		},
+	}
+	rawReq, err := json.Marshal(reqBody)
+	if err != nil {
+		return nil, err
+	}
+
+	gCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	endpoint := "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + s.geminiAPIKey
+	httpReq, err := http.NewRequestWithContext(gCtx, http.MethodPost, endpoint, bytes.NewReader(rawReq))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	resp, err := http.DefaultClient.Do(httpReq)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("gemini api status %d", resp.StatusCode)
+	}
+
+	var gResp struct {
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Text string `json:"text"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
+	}
+	if err := json.Unmarshal(body, &gResp); err != nil {
+		return nil, err
+	}
+	if len(gResp.Candidates) == 0 || len(gResp.Candidates[0].Content.Parts) == 0 {
+		return nil, fmt.Errorf("gemini tidak mengembalikan hasil")
+	}
+	jsonText := strings.TrimSpace(gResp.Candidates[0].Content.Parts[0].Text)
+	jsonText = strings.TrimPrefix(jsonText, "```json")
+	jsonText = strings.TrimPrefix(jsonText, "```")
+	jsonText = strings.TrimSuffix(jsonText, "```")
+	jsonText = strings.TrimSpace(jsonText)
+
+	var parsed struct {
+		Type            string `json:"type"`
+		Book            string `json:"book"`
+		Amount          int64  `json:"amount"`
+		Date            string `json:"date"`
+		Category        string `json:"category"`
+		AllocationGroup string `json:"allocationGroup"`
+		WalletHint      string `json:"walletHint"`
+		ToWalletHint    string `json:"toWalletHint"`
+		Note            string `json:"note"`
+	}
+	if err := json.Unmarshal([]byte(jsonText), &parsed); err != nil {
+		return nil, err
+	}
+
+	txType := parsed.Type
+	if txType != "expense" && txType != "income" && txType != "transfer" {
+		txType = "expense"
+	}
+	book := parsed.Book
+	if book != "usaha" {
+		book = "keluarga"
+	}
+	alloc := parsed.AllocationGroup
+	if alloc != "needs" && alloc != "wants" && alloc != "savings" {
+		if txType == "transfer" {
+			alloc = "savings"
+		} else {
+			alloc = "needs"
+		}
+	}
+	date := strings.TrimSpace(parsed.Date)
+	if !isoDateRegex.MatchString(date) {
+		date = time.Now().Format("2006-01-02")
+	}
+
+	var src, dst *domain.Wallet
+	if len(wallets) > 0 {
+		if parsed.WalletHint != "" {
+			src = matchWalletInText(parsed.WalletHint, wallets, "")
+		}
+		if src == nil {
+			src = &wallets[0]
+		}
+		if txType == "transfer" && parsed.ToWalletHint != "" {
+			dst = matchWalletInText(parsed.ToWalletHint, wallets, src.ID)
+		}
+		if txType == "transfer" && dst == nil {
+			txType = "expense"
+		}
+	}
+
+	walletID, walletName, toWalletID, toWalletName := "", "", "", ""
+	if src != nil {
+		walletID, walletName = src.ID, src.Name
+	}
+	if dst != nil {
+		toWalletID, toWalletName = dst.ID, dst.Name
+	}
+	cat := strings.TrimSpace(parsed.Category)
+	if cat == "" {
+		if txType == "transfer" {
+			cat = "Transfer"
+		} else if txType == "income" {
+			cat = "Pemasukan Lainnya"
+		} else {
+			cat = "Belanja Bulanan"
+		}
+	}
+	note := strings.TrimSpace(parsed.Note)
+	if note == "" && in.Filename != "" {
+		note = "Struk: " + in.Filename
+	}
+
+	return &DraftTransaction{
+		Type:                 txType,
+		Book:                 book,
+		WalletID:             walletID,
+		WalletName:           walletName,
+		ToWalletID:           toWalletID,
+		ToWalletName:         toWalletName,
+		Category:             cat,
+		AllocationGroup:      alloc,
+		Amount:               parsed.Amount,
+		Note:                 note,
+		Date:                 date,
+		ExtractionSource:     "gemini",
+		RawText:              trimSnippet(in.NoteFromHintOrText(note), 240),
+		RequiresConfirmation: true,
+	}, nil
+}
+
+func (in ReceiptInput) NoteFromHintOrText(fallback string) string {
+	if strings.TrimSpace(in.TextHint) != "" {
+		return in.TextHint
+	}
+	if strings.TrimSpace(in.OCRText) != "" {
+		return in.OCRText
+	}
+	return fallback
+}
+
+func (s *ToolsService) ParseReceipt(ctx context.Context, familyID string, in ReceiptInput) (*DraftTransaction, error) {
 	wallets, err := s.store.ListWallets(ctx, familyID, false)
 	if err != nil {
 		return nil, err
 	}
-	walletID, walletName := "", ""
-	if len(wallets) > 0 {
-		walletID = wallets[0].ID
-		walletName = wallets[0].Name
+
+	// 1. Prefer Gemini Vision API when configured and image bytes are present.
+	if s.geminiAPIKey != "" && len(in.ImageBytes) > 0 {
+		if draft, err := s.parseReceiptWithGemini(ctx, in, wallets); err == nil {
+			return draft, nil
+		}
 	}
 
-	source := strings.TrimSpace(textHint)
-	if source == "" {
-		source = filename
+	// 2. Local smart Indonesian m-banking & receipt text parser.
+	ocrText := strings.TrimSpace(in.OCRText)
+	hintText := strings.TrimSpace(in.TextHint)
+	combinedParts := make([]string, 0, 3)
+	if ocrText != "" {
+		combinedParts = append(combinedParts, ocrText)
 	}
-	amount := parseIndonesianAmount(source)
-	if amount <= 0 {
-		amount = 87500 // placeholder estimasi yang WAJIB dikonfirmasi user
+	if hintText != "" {
+		combinedParts = append(combinedParts, hintText)
+	}
+	if strings.TrimSpace(in.Filename) != "" {
+		combinedParts = append(combinedParts, in.Filename)
+	}
+	combined := strings.Join(combinedParts, "\n")
+	lower := strings.ToLower(combined)
+
+	amount := int64(0)
+	source := "fallback"
+	if ocrText != "" {
+		if v := extractReceiptAmount(ocrText); v > 0 {
+			amount = v
+			source = "ocr"
+		}
+	}
+	if amount == 0 && hintText != "" {
+		if v := extractReceiptAmount(hintText); v > 0 {
+			amount = v
+			source = "hint"
+		}
+	}
+	if amount == 0 && strings.TrimSpace(in.Filename) != "" {
+		if v := extractReceiptAmount(in.Filename); v > 0 {
+			amount = v
+			source = "hint"
+		}
 	}
 
-	lower := strings.ToLower(source)
+	date := extractReceiptDate(combined)
+	srcWallet, dstWallet := detectWallets(combined, wallets)
+
+	txType := "expense"
+	isIncoming := strings.Contains(lower, "dana masuk") ||
+		strings.Contains(lower, "uang masuk") ||
+		strings.Contains(lower, "transfer masuk") ||
+		strings.Contains(lower, "kredit") ||
+		strings.Contains(lower, "pembayaran diterima")
+	isTransferKW := strings.Contains(lower, "transfer berhasil") ||
+		strings.Contains(lower, "bukti transfer") ||
+		strings.Contains(lower, "m-transfer") ||
+		strings.Contains(lower, "bi-fast") ||
+		strings.Contains(lower, "pindah dana") ||
+		strings.Contains(lower, "top up") ||
+		strings.Contains(lower, "topup")
+
+	if isIncoming {
+		txType = "income"
+		dstWallet = nil
+	} else if isTransferKW && srcWallet != nil && dstWallet != nil && srcWallet.ID != dstWallet.ID {
+		txType = "transfer"
+	} else {
+		dstWallet = nil
+	}
+
 	category := "Belanja Bulanan"
 	alloc := "needs"
-	note := "Hasil scan struk"
-	if filename != "" {
-		note = fmt.Sprintf("Struk: %s", filename)
+	switch txType {
+	case "transfer":
+		category = "Transfer"
+		alloc = "savings"
+	case "income":
+		category = "Pemasukan Lainnya"
+		alloc = "needs"
+	default:
+		if strings.Contains(lower, "kopi") || strings.Contains(lower, "cafe") || strings.Contains(lower, "resto") || strings.Contains(lower, "warung") || strings.Contains(lower, "makan") {
+			category = "Makan & Kopi"
+			alloc = "wants"
+		} else if strings.Contains(lower, "spbu") || strings.Contains(lower, "pertamina") || strings.Contains(lower, "bensin") || strings.Contains(lower, "tol") || strings.Contains(lower, "gojek") || strings.Contains(lower, "grab") {
+			category = "Transportasi"
+		} else if strings.Contains(lower, "indomaret") || strings.Contains(lower, "alfamart") || strings.Contains(lower, "superindo") || strings.Contains(lower, "belanja") {
+			category = "Belanja Bulanan"
+		} else if strings.Contains(lower, "pln") || strings.Contains(lower, "listrik") || strings.Contains(lower, "indihome") || strings.Contains(lower, "wifi") || strings.Contains(lower, "pdam") || strings.Contains(lower, "pulsa") {
+			category = "Tagihan Utilitas"
+		} else if strings.Contains(lower, "apotek") || strings.Contains(lower, "klinik") || strings.Contains(lower, "obat") || strings.Contains(lower, "rs ") || strings.Contains(lower, "rumah sakit") {
+			category = "Kesehatan"
+		} else if strings.Contains(lower, "tokopedia") || strings.Contains(lower, "shopee") || strings.Contains(lower, "lazada") || strings.Contains(lower, "blibli") {
+			category = "Belanja Online"
+			alloc = "wants"
+		}
 	}
-	if strings.Contains(lower, "kopi") || strings.Contains(lower, "cafe") || strings.Contains(lower, "resto") || strings.Contains(lower, "warung") {
-		category = "Makan & Kopi"
-		alloc = "wants"
-	} else if strings.Contains(lower, "spbu") || strings.Contains(lower, "pertamina") || strings.Contains(lower, "bensin") {
-		category = "Transportasi"
-	} else if strings.Contains(lower, "indomaret") || strings.Contains(lower, "alfamart") || strings.Contains(lower, "superindo") {
-		category = "Belanja Bulanan"
-	} else if strings.Contains(lower, "apotek") || strings.Contains(lower, "klinik") || strings.Contains(lower, "obat") {
-		category = "Kesehatan"
+
+	note := "Hasil scan struk"
+	if ben := extractBeneficiary(combined); ben != "" {
+		note = ben
+	} else if hintText != "" {
+		note = trimSnippet(hintText, 80)
+	} else if in.Filename != "" {
+		note = fmt.Sprintf("Struk: %s", in.Filename)
+	}
+
+	walletID, walletName, toWalletID, toWalletName := "", "", "", ""
+	if srcWallet != nil {
+		walletID, walletName = srcWallet.ID, srcWallet.Name
+	}
+	if dstWallet != nil {
+		toWalletID, toWalletName = dstWallet.ID, dstWallet.Name
 	}
 
 	return &DraftTransaction{
-		Type:                 "expense",
+		Type:                 txType,
 		Book:                 "keluarga",
 		WalletID:             walletID,
 		WalletName:           walletName,
+		ToWalletID:           toWalletID,
+		ToWalletName:         toWalletName,
 		Category:             category,
 		AllocationGroup:      alloc,
 		Amount:               amount,
 		Note:                 note,
-		Date:                 time.Now().Format("2006-01-02"),
+		Date:                 date,
+		ExtractionSource:     source,
+		RawText:              trimSnippet(ocrText, 240),
 		RequiresConfirmation: true,
 	}, nil
 }

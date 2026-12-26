@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Link2,
   MapPin,
+  Mic,
   Plus,
   ShoppingCart,
   Square,
@@ -16,9 +17,11 @@ import {
 import { useApp } from '../../app/AppContext';
 import { api } from '../../lib/api';
 import { formatDate, formatRupiah } from '../../lib/format';
+import { parseVoiceCalendar } from '../../lib/voiceTx';
 import { Badge, Button, Card, EmptyState, ErrorState, Skeleton } from '../../components/UI';
 import { BottomSheet } from '../../components/BottomSheet';
 import { Input, MoneyInput, Select, Textarea } from '../../components/FormFields';
+import { VoiceCaptureBar } from '../../components/VoiceCaptureBar';
 
 const TABS = [
   { id: 'agenda', label: 'Agenda' },
@@ -31,14 +34,34 @@ export function KalenderPage() {
   const [params, setParams] = useSearchParams();
   const initial = TABS.some((t) => t.id === params.get('tab')) ? params.get('tab') : 'agenda';
   const [active, setActive] = useState(initial);
-  const { familyId, user, toast } = useApp();
+  const { familyId, user, toast, confirm } = useApp();
   const queryClient = useQueryClient();
 
   const [sheet, setSheet] = useState(null); // 'agenda' | 'todo' | 'belanja' | 'link'
+  const [sheetAutoVoice, setSheetAutoVoice] = useState(false);
   const [evForm, setEvForm] = useState({ title: '', startAt: '', endAt: '', location: '', description: '', budgetAmount: 0, spentAmount: 0 });
   const [taskForm, setTaskForm] = useState({ title: '', dueDate: '', assigneeName: user?.displayName || 'Fakih', priority: 'sedang' });
   const [shopForm, setShopForm] = useState({ name: '', quantity: '1', estimatedPrice: 0, category: 'Dapur' });
   const [linkForm, setLinkForm] = useState({ title: '', url: '', category: 'Dokumen', note: '' });
+
+  const openSheet = (name, voice = false) => {
+    setSheetAutoVoice(voice);
+    setSheet(name);
+  };
+
+  const closeSheet = () => {
+    setSheetAutoVoice(false);
+    setSheet(null);
+  };
+
+  const applyCalendarVoice = (kind, transcript) => {
+    const parsed = parseVoiceCalendar(kind, transcript, user?.displayName || 'Fakih');
+    if (kind === 'agenda') setEvForm((f) => ({ ...f, ...parsed }));
+    else if (kind === 'todo') setTaskForm((f) => ({ ...f, ...parsed }));
+    else if (kind === 'belanja') setShopForm((f) => ({ ...f, ...parsed }));
+    else if (kind === 'link') setLinkForm((f) => ({ ...f, ...parsed }));
+    toast('Form terisi dari suara! Periksa lalu simpan.', 'success');
+  };
 
   const switchTab = (id) => {
     setActive(id);
@@ -139,6 +162,17 @@ export function KalenderPage() {
   };
 
   const delItem = async (col, qKey, id) => {
+    const titleMap = {
+      events: 'Hapus Agenda?',
+      tasks: 'Hapus To-Do?',
+      shopping: 'Hapus Item Belanja?',
+      links: 'Hapus Link Penting?',
+    };
+    const ok = await confirm({
+      title: titleMap[col] || 'Hapus Item?',
+      message: 'Data yang dipilih akan dihapus dari daftar kalender & rencana.',
+    });
+    if (!ok) return;
     try {
       await api.del(`/families/${familyId}/${col}/${id}`);
       toast('Item dihapus.', 'info');
@@ -157,9 +191,14 @@ export function KalenderPage() {
           <h1 className="text-lg font-extrabold text-slate-900 dark:text-slate-100">Kalender & Rencana</h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">Agenda, to-do, belanja & link keluarga</p>
         </div>
-        <Button onClick={() => setSheet(active)} className="px-3 py-2 text-xs">
-          <Plus className="w-4 h-4" /> Tambah
-        </Button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <Button variant="soft" onClick={() => openSheet(active, true)} className="px-2.5 py-2 text-xs">
+            <Mic className="w-4 h-4" /> Suara
+          </Button>
+          <Button onClick={() => openSheet(active, false)} className="px-3 py-2 text-xs">
+            <Plus className="w-4 h-4" /> Tambah
+          </Button>
+        </div>
       </div>
 
       <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
@@ -328,7 +367,13 @@ export function KalenderPage() {
       )}
 
       {/* Sheets */}
-      <BottomSheet open={sheet === 'agenda'} onClose={() => setSheet(null)} title="Tambah Agenda">
+      <BottomSheet open={sheet === 'agenda'} onClose={closeSheet} title="Tambah Agenda">
+        <VoiceCaptureBar
+          open={sheet === 'agenda'}
+          autoStart={sheetAutoVoice}
+          exampleHint='Contoh: "makan malam besok jam 7 malam di Resto Selatan budget 500rb"'
+          onTranscript={(txt) => applyCalendarVoice('agenda', txt)}
+        />
         <form onSubmit={addEvent} className="space-y-3">
           <Input label="Judul Acara" value={evForm.title} onChange={(e) => setEvForm({ ...evForm, title: e.target.value })} required />
           <div className="grid grid-cols-2 gap-3">
@@ -343,7 +388,13 @@ export function KalenderPage() {
         </form>
       </BottomSheet>
 
-      <BottomSheet open={sheet === 'todo'} onClose={() => setSheet(null)} title="Tambah To-Do">
+      <BottomSheet open={sheet === 'todo'} onClose={closeSheet} title="Tambah To-Do">
+        <VoiceCaptureBar
+          open={sheet === 'todo'}
+          autoStart={sheetAutoVoice}
+          exampleHint='Contoh: "bayar listrik besok untuk Fakih penting"'
+          onTranscript={(txt) => applyCalendarVoice('todo', txt)}
+        />
         <form onSubmit={addTask} className="space-y-3">
           <Input label="Tugas" value={taskForm.title} onChange={(e) => setTaskForm({ ...taskForm, title: e.target.value })} required />
           <div className="grid grid-cols-2 gap-3">
@@ -355,7 +406,13 @@ export function KalenderPage() {
         </form>
       </BottomSheet>
 
-      <BottomSheet open={sheet === 'belanja'} onClose={() => setSheet(null)} title="Tambah Item Belanja">
+      <BottomSheet open={sheet === 'belanja'} onClose={closeSheet} title="Tambah Item Belanja">
+        <VoiceCaptureBar
+          open={sheet === 'belanja'}
+          autoStart={sheetAutoVoice}
+          exampleHint='Contoh: "beli beras 5 kg 85rb" atau "minyak goreng 2 liter"'
+          onTranscript={(txt) => applyCalendarVoice('belanja', txt)}
+        />
         <form onSubmit={addShop} className="space-y-3">
           <Input label="Nama Barang" value={shopForm.name} onChange={(e) => setShopForm({ ...shopForm, name: e.target.value })} required />
           <div className="grid grid-cols-2 gap-3">
@@ -367,7 +424,13 @@ export function KalenderPage() {
         </form>
       </BottomSheet>
 
-      <BottomSheet open={sheet === 'link'} onClose={() => setSheet(null)} title="Tambah Link Penting">
+      <BottomSheet open={sheet === 'link'} onClose={closeSheet} title="Tambah Link Penting">
+        <VoiceCaptureBar
+          open={sheet === 'link'}
+          autoStart={sheetAutoVoice}
+          exampleHint='Contoh: "Portal BPJS keluarga dokumen"'
+          onTranscript={(txt) => applyCalendarVoice('link', txt)}
+        />
         <form onSubmit={addLink} className="space-y-3">
           <Input label="Judul" value={linkForm.title} onChange={(e) => setLinkForm({ ...linkForm, title: e.target.value })} required />
           <Input label="URL" type="url" placeholder="https://..." value={linkForm.url} onChange={(e) => setLinkForm({ ...linkForm, url: e.target.value })} required />

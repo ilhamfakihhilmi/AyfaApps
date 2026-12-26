@@ -6,8 +6,14 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.js',
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
+      injectManifest: {
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+      },
       manifest: {
         name: 'AyFa — Manajemen Keluarga',
         short_name: 'AyFa',
@@ -38,46 +44,21 @@ export default defineConfig({
           },
         ],
         share_target: {
-          action: '/praktis?tab=scan',
-          method: 'GET',
+          action: '/share-target',
+          method: 'POST',
+          enctype: 'multipart/form-data',
           params: {
             title: 'shared_title',
             text: 'shared_text',
             url: 'shared_url',
+            files: [
+              {
+                name: 'receipt',
+                accept: ['image/*', '.jpg', '.jpeg', '.png', '.webp'],
+              },
+            ],
           },
         },
-      },
-      workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-        navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api\//],
-        runtimeCaching: [
-          {
-            urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'google-fonts-css',
-              expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365 },
-            },
-          },
-          {
-            urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'google-fonts-woff2',
-              expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 365 },
-            },
-          },
-          {
-            urlPattern: ({ url }) => url.pathname.startsWith('/api/v1/') && !url.pathname.includes('/stream') && !url.pathname.includes('/private'),
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'ayfa-api-cache',
-              networkTimeoutSeconds: 4,
-              expiration: { maxEntries: 60, maxAgeSeconds: 60 * 30 },
-            },
-          },
-        ],
       },
     }),
   ],

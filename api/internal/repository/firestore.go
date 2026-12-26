@@ -118,6 +118,7 @@ func (s *FirestoreStore) GetUser(ctx context.Context, uid string) (*domain.User,
 		return nil, err
 	}
 	u.HasPIN = u.PINHash != ""
+	u.HasPassword = u.PasswordHash != ""
 	return &u, nil
 }
 
@@ -136,6 +137,7 @@ func (s *FirestoreStore) GetUserByEmail(ctx context.Context, email string) (*dom
 		return nil, err
 	}
 	u.HasPIN = u.PINHash != ""
+	u.HasPassword = u.PasswordHash != ""
 	return &u, nil
 }
 
@@ -979,4 +981,349 @@ func (s *FirestoreStore) RestoreItem(ctx context.Context, familyID, collection, 
 		s.publish(familyID, collection, "restore", actor, "Data dipulihkan")
 	}
 	return mapNotFound(err)
+}
+
+// --- Si Kecil (Tahap 1: Children & Pregnancy Visits) ---
+
+func (s *FirestoreStore) ListChildren(ctx context.Context, familyID string, includeDeleted bool) ([]domain.Child, error) {
+	items, err := listAll[domain.Child](ctx, s.famCol(familyID, "children"))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.Child, 0, len(items))
+	for _, ch := range items {
+		if includeDeleted || ch.DeletedAt == nil {
+			out = append(out, ch)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (s *FirestoreStore) GetChild(ctx context.Context, familyID, childID string) (*domain.Child, error) {
+	snap, err := s.famCol(familyID, "children").Doc(childID).Get(ctx)
+	if err != nil {
+		return nil, mapNotFound(err)
+	}
+	var ch domain.Child
+	if err := snap.DataTo(&ch); err != nil {
+		return nil, err
+	}
+	if ch.DeletedAt != nil {
+		return nil, ErrNotFound
+	}
+	return &ch, nil
+}
+
+func (s *FirestoreStore) SaveChild(ctx context.Context, familyID string, ch *domain.Child, actor *domain.Member, action string) error {
+	_, err := s.famCol(familyID, "children").Doc(ch.ID).Set(ctx, ch)
+	if err == nil {
+		s.publish(familyID, "children", action, actor, fmt.Sprintf("Profil Si Kecil %s diperbarui", ch.Name))
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListPregnancyVisits(ctx context.Context, familyID, childID string, includeDeleted bool) ([]domain.PregnancyVisit, error) {
+	col := s.famCol(familyID, "children").Doc(childID).Collection("pregnancyVisits")
+	items, err := listAll[domain.PregnancyVisit](ctx, col)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.PregnancyVisit, 0, len(items))
+	for _, v := range items {
+		if includeDeleted || v.DeletedAt == nil {
+			out = append(out, v)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].VisitDate == out[j].VisitDate {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].VisitDate > out[j].VisitDate
+	})
+	return out, nil
+}
+
+func (s *FirestoreStore) SavePregnancyVisit(ctx context.Context, familyID, childID string, v *domain.PregnancyVisit, actor *domain.Member, action string) error {
+	col := s.famCol(familyID, "children").Doc(childID).Collection("pregnancyVisits")
+	_, err := col.Doc(v.ID).Set(ctx, v)
+	if err == nil {
+		s.publish(familyID, "pregnancyVisits", action, actor, fmt.Sprintf("Jadwal kontrol kehamilan %s", v.VisitDate))
+	}
+	return err
+}
+
+// --- Si Kecil (Tahap 2: Activities & ASIP Stock FIFO) ---
+
+func (s *FirestoreStore) ListChildActivities(ctx context.Context, familyID, childID string, includeDeleted bool) ([]domain.ChildActivity, error) {
+	col := s.famCol(familyID, "children").Doc(childID).Collection("activities")
+	items, err := listAll[domain.ChildActivity](ctx, col)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.ChildActivity, 0, len(items))
+	for _, a := range items {
+		if includeDeleted || a.DeletedAt == nil {
+			out = append(out, a)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].StartedAt == out[j].StartedAt {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].StartedAt > out[j].StartedAt
+	})
+	return out, nil
+}
+
+func (s *FirestoreStore) FindChildActivityByClientEventID(ctx context.Context, familyID, childID, clientEventID string) (*domain.ChildActivity, error) {
+	if clientEventID == "" {
+		return nil, ErrNotFound
+	}
+	col := s.famCol(familyID, "children").Doc(childID).Collection("activities")
+	iter := col.Where("clientEventId", "==", clientEventID).Limit(1).Documents(ctx)
+	defer iter.Stop()
+	doc, err := iter.Next()
+	if err == iterator.Done {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	var a domain.ChildActivity
+	if err := doc.DataTo(&a); err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+func (s *FirestoreStore) SaveChildActivity(ctx context.Context, familyID, childID string, act *domain.ChildActivity, actor *domain.Member, action string) error {
+	col := s.famCol(familyID, "children").Doc(childID).Collection("activities")
+	_, err := col.Doc(act.ID).Set(ctx, act)
+	if err == nil {
+		s.publish(familyID, "activities", action, actor, fmt.Sprintf("Aktivitas Si Kecil: %s", act.Kind))
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListMilkStock(ctx context.Context, familyID, childID string, includeDeleted bool) ([]domain.MilkStockBatch, error) {
+	col := s.famCol(familyID, "children").Doc(childID).Collection("milkStock")
+	items, err := listAll[domain.MilkStockBatch](ctx, col)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.MilkStockBatch, 0, len(items))
+	for _, b := range items {
+		if includeDeleted || b.DeletedAt == nil {
+			out = append(out, b)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		iAvail := out[i].Status == "available" && out[i].RemainingMl > 0
+		jAvail := out[j].Status == "available" && out[j].RemainingMl > 0
+		if iAvail != jAvail {
+			return iAvail
+		}
+		if iAvail {
+			return out[i].PumpedAt < out[j].PumpedAt
+		}
+		return out[i].PumpedAt > out[j].PumpedAt
+	})
+	return out, nil
+}
+
+func (s *FirestoreStore) SaveMilkStock(ctx context.Context, familyID, childID string, batch *domain.MilkStockBatch, actor *domain.Member, action string) error {
+	col := s.famCol(familyID, "children").Doc(childID).Collection("milkStock")
+	_, err := col.Doc(batch.ID).Set(ctx, batch)
+	if err == nil {
+		s.publish(familyID, "milkStock", action, actor, fmt.Sprintf("Stok ASIP diperbarui (%d ml)", batch.RemainingMl))
+	}
+	return err
+}
+
+// --- Si Kecil (Tahap 3: Growth & Immunizations) ---
+
+func (s *FirestoreStore) ListGrowthRecords(ctx context.Context, familyID, childID string, includeDeleted bool) ([]domain.GrowthRecord, error) {
+	col := s.famCol(familyID, "children").Doc(childID).Collection("growth")
+	items, err := listAll[domain.GrowthRecord](ctx, col)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.GrowthRecord, 0, len(items))
+	for _, r := range items {
+		if includeDeleted || r.DeletedAt == nil {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].MeasuredAt == out[j].MeasuredAt {
+			return out[i].CreatedAt.Before(out[j].CreatedAt)
+		}
+		return out[i].MeasuredAt < out[j].MeasuredAt
+	})
+	return out, nil
+}
+
+func (s *FirestoreStore) SaveGrowthRecord(ctx context.Context, familyID, childID string, rec *domain.GrowthRecord, actor *domain.Member, action string) error {
+	col := s.famCol(familyID, "children").Doc(childID).Collection("growth")
+	_, err := col.Doc(rec.ID).Set(ctx, rec)
+	if err == nil {
+		s.publish(familyID, "growth", action, actor, fmt.Sprintf("Pengukuran tumbuh kembang (%s)", rec.MeasuredAt))
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListImmunizations(ctx context.Context, familyID, childID string, includeDeleted bool) ([]domain.ImmunizationRecord, error) {
+	col := s.famCol(familyID, "children").Doc(childID).Collection("immunizations")
+	items, err := listAll[domain.ImmunizationRecord](ctx, col)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.ImmunizationRecord, 0, len(items))
+	for _, im := range items {
+		if includeDeleted || im.DeletedAt == nil {
+			out = append(out, im)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].RecommendedAgeMonths != out[j].RecommendedAgeMonths {
+			return out[i].RecommendedAgeMonths < out[j].RecommendedAgeMonths
+		}
+		if out[i].DueDate != out[j].DueDate {
+			return out[i].DueDate < out[j].DueDate
+		}
+		return out[i].VaccineName < out[j].VaccineName
+	})
+	return out, nil
+}
+
+func (s *FirestoreStore) SaveImmunization(ctx context.Context, familyID, childID string, imm *domain.ImmunizationRecord, actor *domain.Member, action string) error {
+	col := s.famCol(familyID, "children").Doc(childID).Collection("immunizations")
+	_, err := col.Doc(imm.ID).Set(ctx, imm)
+	if err == nil {
+		s.publish(familyID, "immunizations", action, actor, fmt.Sprintf("Imunisasi: %s", imm.VaccineName))
+	}
+	return err
+}
+
+// --- Si Kecil (Tahap 4: Meals, Milestones, Health Records & Documents) ---
+
+func (s *FirestoreStore) ListChildMeals(ctx context.Context, familyID, childID string, includeDeleted bool) ([]domain.ChildMeal, error) {
+	col := s.famCol(familyID, "children").Doc(childID).Collection("meals")
+	items, err := listAll[domain.ChildMeal](ctx, col)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.ChildMeal, 0, len(items))
+	for _, m := range items {
+		if includeDeleted || m.DeletedAt == nil {
+			out = append(out, m)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Date == out[j].Date {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].Date > out[j].Date
+	})
+	return out, nil
+}
+
+func (s *FirestoreStore) SaveChildMeal(ctx context.Context, familyID, childID string, m *domain.ChildMeal, actor *domain.Member, action string) error {
+	col := s.famCol(familyID, "children").Doc(childID).Collection("meals")
+	_, err := col.Doc(m.ID).Set(ctx, m)
+	if err == nil {
+		s.publish(familyID, "meals", action, actor, fmt.Sprintf("MPASI: %s", m.Title))
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListChildMilestones(ctx context.Context, familyID, childID string, includeDeleted bool) ([]domain.ChildMilestone, error) {
+	col := s.famCol(familyID, "children").Doc(childID).Collection("milestones")
+	items, err := listAll[domain.ChildMilestone](ctx, col)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.ChildMilestone, 0, len(items))
+	for _, ms := range items {
+		if includeDeleted || ms.DeletedAt == nil {
+			out = append(out, ms)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Date == out[j].Date {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].Date > out[j].Date
+	})
+	return out, nil
+}
+
+func (s *FirestoreStore) SaveChildMilestone(ctx context.Context, familyID, childID string, ms *domain.ChildMilestone, actor *domain.Member, action string) error {
+	col := s.famCol(familyID, "children").Doc(childID).Collection("milestones")
+	_, err := col.Doc(ms.ID).Set(ctx, ms)
+	if err == nil {
+		s.publish(familyID, "milestones", action, actor, fmt.Sprintf("Momen Si Kecil: %s", ms.Title))
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListChildHealthRecords(ctx context.Context, familyID, childID string, includeDeleted bool) ([]domain.ChildHealthRecord, error) {
+	col := s.famCol(familyID, "children").Doc(childID).Collection("healthRecords")
+	items, err := listAll[domain.ChildHealthRecord](ctx, col)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.ChildHealthRecord, 0, len(items))
+	for _, hr := range items {
+		if includeDeleted || hr.DeletedAt == nil {
+			out = append(out, hr)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Date == out[j].Date {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].Date > out[j].Date
+	})
+	return out, nil
+}
+
+func (s *FirestoreStore) SaveChildHealthRecord(ctx context.Context, familyID, childID string, hr *domain.ChildHealthRecord, actor *domain.Member, action string) error {
+	col := s.famCol(familyID, "children").Doc(childID).Collection("healthRecords")
+	_, err := col.Doc(hr.ID).Set(ctx, hr)
+	if err == nil {
+		s.publish(familyID, "healthRecords", action, actor, fmt.Sprintf("Kesehatan Si Kecil: %s", hr.Title))
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListChildDocuments(ctx context.Context, familyID, childID string, includeDeleted bool) ([]domain.ChildDocument, error) {
+	col := s.famCol(familyID, "children").Doc(childID).Collection("documents")
+	items, err := listAll[domain.ChildDocument](ctx, col)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.ChildDocument, 0, len(items))
+	for _, d := range items {
+		if includeDeleted || d.DeletedAt == nil {
+			out = append(out, d)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].DocType != out[j].DocType {
+			return out[i].DocType < out[j].DocType
+		}
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
+	return out, nil
+}
+
+func (s *FirestoreStore) SaveChildDocument(ctx context.Context, familyID, childID string, doc *domain.ChildDocument, actor *domain.Member, action string) error {
+	col := s.famCol(familyID, "children").Doc(childID).Collection("documents")
+	_, err := col.Doc(doc.ID).Set(ctx, doc)
+	if err == nil {
+		s.publish(familyID, "documents", action, actor, fmt.Sprintf("Dokumen Si Kecil: %s", doc.Title))
+	}
+	return err
 }

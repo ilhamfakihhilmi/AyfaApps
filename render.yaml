@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: ayfa-api
+    runtime: docker
+    rootDir: api
+    dockerfilePath: ./Dockerfile
+    plan: free
+    region: singapore
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: APP_MODE
+        value: firebase
+      - key: PORT
+        value: "8080"
+      - key: CORS_ORIGIN
+        sync: false
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: PRIVATE_SESSION_SECRET
+        sync: false
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIREBASE_CREDENTIALS_JSON
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

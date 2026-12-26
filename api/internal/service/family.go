@@ -101,7 +101,11 @@ func (s *FamilyService) CreateInvite(ctx context.Context, familyID, invitedEmail
 	return inv, nil
 }
 
-func (s *FamilyService) AcceptInvite(ctx context.Context, user *domain.User, code string) (*domain.Family, error) {
+func (s *FamilyService) PreviewInvite(ctx context.Context, code string) (*domain.Invite, error) {
+	code = strings.ToUpper(strings.TrimSpace(code))
+	if code == "" {
+		return nil, errors.New("kode undangan wajib diisi")
+	}
 	inv, err := s.store.FindInviteByCode(ctx, code)
 	if err != nil {
 		return nil, errors.New("kode undangan tidak ditemukan")
@@ -113,6 +117,17 @@ func (s *FamilyService) AcceptInvite(ctx context.Context, user *domain.User, cod
 		inv.Status = "expired"
 		_ = s.store.UpdateInvite(ctx, inv.FamilyID, inv)
 		return nil, errors.New("kode undangan sudah kadaluwarsa")
+	}
+	return inv, nil
+}
+
+func (s *FamilyService) AcceptInvite(ctx context.Context, user *domain.User, code string) (*domain.Family, error) {
+	inv, err := s.PreviewInvite(ctx, code)
+	if err != nil {
+		return nil, err
+	}
+	if already, _ := s.store.IsFamilyMember(ctx, inv.FamilyID, user.UID); already {
+		return nil, errors.New("kamu sudah tergabung di ruang keluarga ini. Untuk bergabung dengan akun lain, silakan keluar atau daftar akun baru terlebih dahulu.")
 	}
 	member := &domain.Member{
 		UID:         user.UID,
@@ -129,23 +144,72 @@ func (s *FamilyService) AcceptInvite(ctx context.Context, user *domain.User, cod
 	return s.store.GetFamily(ctx, inv.FamilyID)
 }
 
-func (s *FamilyService) UpdateSettings(ctx context.Context, familyID, name, timezone string, needsPct, wantsPct, savingsPct int64) (*domain.Family, error) {
+const maxHomeCoverImageLen = 650000
+
+var allowedHomeWidgets = map[string]bool{
+	"weather":        true,
+	"totalBalance":   true,
+	"freeCash":       true,
+	"netCashflow":    true,
+	"monthlyIncome":  true,
+	"monthlyExpense": true,
+	"unpaidBills":    true,
+}
+
+type FamilySettingsPatch struct {
+	Name                 string
+	Timezone             string
+	AllocationNeedsPct   int64
+	AllocationWantsPct   int64
+	AllocationSavingsPct int64
+	HomeCard             *domain.HomeCardConfig
+}
+
+func (s *FamilyService) UpdateSettings(ctx context.Context, familyID string, patch FamilySettingsPatch) (*domain.Family, error) {
 	fam, err := s.store.GetFamily(ctx, familyID)
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(name) != "" {
-		fam.Name = strings.TrimSpace(name)
+	if strings.TrimSpace(patch.Name) != "" {
+		fam.Name = strings.TrimSpace(patch.Name)
 	}
-	if strings.TrimSpace(timezone) != "" {
-		fam.Timezone = strings.TrimSpace(timezone)
+	if strings.TrimSpace(patch.Timezone) != "" {
+		fam.Timezone = strings.TrimSpace(patch.Timezone)
 	}
-	if needsPct+wantsPct+savingsPct == 100 && needsPct >= 0 && wantsPct >= 0 && savingsPct >= 0 {
-		fam.AllocationNeedsPct = needsPct
-		fam.AllocationWantsPct = wantsPct
-		fam.AllocationSavingsPct = savingsPct
-	} else if needsPct != 0 || wantsPct != 0 || savingsPct != 0 {
-		return nil, fmt.Errorf("total persentase alokasi harus tepat 100%% (saat ini %d%%)", needsPct+wantsPct+savingsPct)
+	if patch.AllocationNeedsPct+patch.AllocationWantsPct+patch.AllocationSavingsPct == 100 &&
+		patch.AllocationNeedsPct >= 0 && patch.AllocationWantsPct >= 0 && patch.AllocationSavingsPct >= 0 {
+		fam.AllocationNeedsPct = patch.AllocationNeedsPct
+		fam.AllocationWantsPct = patch.AllocationWantsPct
+		fam.AllocationSavingsPct = patch.AllocationSavingsPct
+	} else if patch.AllocationNeedsPct != 0 || patch.AllocationWantsPct != 0 || patch.AllocationSavingsPct != 0 {
+		return nil, fmt.Errorf("total persentase alokasi harus tepat 100%% (saat ini %d%%)", patch.AllocationNeedsPct+patch.AllocationWantsPct+patch.AllocationSavingsPct)
+	}
+	if patch.HomeCard != nil {
+		cover := strings.TrimSpace(patch.HomeCard.CoverImage)
+		if cover != "" {
+			if !strings.HasPrefix(cover, "data:image/") {
+				return nil, errors.New("format foto sampul tidak valid")
+			}
+			if len(cover) > maxHomeCoverImageLen {
+				return nil, errors.New("ukuran foto terlalu besar, pilih foto lain")
+			}
+		}
+		widgets := make([]string, 0, len(patch.HomeCard.Widgets))
+		seen := make(map[string]bool, len(patch.HomeCard.Widgets))
+		for _, w := range patch.HomeCard.Widgets {
+			if allowedHomeWidgets[w] && !seen[w] {
+				seen[w] = true
+				widgets = append(widgets, w)
+			}
+		}
+		fam.HomeCard = &domain.HomeCardConfig{
+			CoverImage: cover,
+			Greeting:   strings.TrimSpace(patch.HomeCard.Greeting),
+			City:       strings.TrimSpace(patch.HomeCard.City),
+			Lat:        patch.HomeCard.Lat,
+			Lon:        patch.HomeCard.Lon,
+			Widgets:    widgets,
+		}
 	}
 	if err := s.store.UpdateFamily(ctx, fam); err != nil {
 		return nil, err

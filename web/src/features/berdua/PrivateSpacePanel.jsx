@@ -11,7 +11,7 @@ import { Input, MoneyInput, Select, Textarea } from '../../components/FormFields
 const DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'];
 
 export function PrivateSpacePanel() {
-  const { user, toast } = useApp();
+  const { user, toast, confirm } = useApp();
   const queryClient = useQueryClient();
   const [sessionToken, setSessionToken] = useState(() => sessionStorage.getItem('ayfa_private_session') || '');
   const [pinInput, setPinInput] = useState('');
@@ -86,6 +86,11 @@ export function PrivateSpacePanel() {
   };
 
   const handleDelete = async (id) => {
+    const ok = await confirm({
+      title: 'Hapus Catatan Pribadi?',
+      message: 'Catatan pribadi yang dihapus bersifat permanen dan tidak bisa dipulihkan.',
+    });
+    if (!ok) return;
     await api.del(`/private/items/${id}`);
     toast('Catatan pribadi dihapus.', 'info');
     refetchItems();

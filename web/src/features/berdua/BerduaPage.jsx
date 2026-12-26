@@ -36,7 +36,7 @@ export function BerduaPage() {
   const [params, setParams] = useSearchParams();
   const initial = TABS.some((t) => t.id === params.get('tab')) ? params.get('tab') : 'pribadi';
   const [active, setActive] = useState(initial);
-  const { familyId, toast } = useApp();
+  const { familyId, toast, confirm } = useApp();
   const queryClient = useQueryClient();
 
   const [cardCat, setCardCat] = useState('Semua');
@@ -110,6 +110,15 @@ export function BerduaPage() {
   };
 
   const delItem = async (col, qKey, id) => {
+    const titleMap = {
+      journals: 'Hapus Jurnal?',
+      timeline: 'Hapus Momen Timeline?',
+    };
+    const ok = await confirm({
+      title: titleMap[col] || 'Hapus Item?',
+      message: 'Riwayat yang dihapus tidak lagi tampil di ruang Berdua.',
+    });
+    if (!ok) return;
     await api.del(`/families/${familyId}/${col}/${id}`);
     toast('Item dihapus.', 'info');
     queryClient.invalidateQueries({ queryKey: [qKey, familyId] });

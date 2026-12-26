@@ -1,0 +1,32 @@
+{
+  "source": "Panduan MPASI Resmi IDAI, Kemenkes RI (Buku KIA) & WHO Guidelines for Complementary Feeding (2023)",
+  "version": "IDAI/Kemenkes RI & WHO 2023",
+  "verifiedDate": "2026-12-26",
+  "disclaimer": "Panduan ini hanya untuk referensi pencatatan berdasarkan rekomendasi resmi IDAI, Kemenkes RI, dan WHO (2023), bukan pengganti konsultasi dokter anak atau ahli gizi.",
+  "stages": [
+    {
+      "ageRange": "6–8 bulan",
+      "texture": "Makanan lumat halus (puree) atau bubur kental (tidak langsung tumpah saat sendok dimiringkan)",
+      "frequency": "2–3x makan utama + 1–2x selingan/hari (ASI tetap diberikan semau anak)",
+      "portion": "Mulai 2–3 sdm, bertahap hingga 1/2 mangkuk ukuran 250 ml per makan"
+    },
+    {
+      "ageRange": "9–11 bulan",
+      "texture": "Cincang halus (minced), cincang kasar (chopped), lumat kasar (mashed), dan mulai finger food",
+      "frequency": "3–4x makan utama + 1–2x selingan/hari",
+      "portion": "Bertahap dari 1/2 hingga 3/4 mangkuk ukuran 250 ml per makan"
+    },
+    {
+      "ageRange": "12–23 bulan",
+      "texture": "Menu keluarga yang dipotong kecil / tekstur padat (tidak perlu disaring khusus)",
+      "frequency": "3–4x makan utama + 2x selingan/hari (ASI tetap dapat dilanjutkan hingga 2 tahun)",
+      "portion": "3/4 hingga 1 mangkuk penuh ukuran 250 ml per makan"
+    }
+  ],
+  "principles": [
+    "Adekuat: sertakan karbohidrat, lemak sehat, dan protein hewani (telur, ikan, ayam, daging) setiap hari sejak awal MPASI.",
+    "Responsive Feeding: amati tanda lapar dan kenyang anak, hindari paksaan, batasi durasi makan maksimal 30 menit.",
+    "Aman & Higienis: cuci tangan dan alat makan; hindari minuman berpemanis dan makanan ultra-proses (WHO 2023); jangan berikan madu pada anak usia < 1 tahun (risiko botulisme).",
+    "Pengenalan Makanan Baru: catat bahan makanan baru dan amati kemungkinan reaksi (ruam, muntah, diare, bengkak); bila muncul reaksi, hentikan dan segera konsultasikan ke dokter."
+  ]
+}

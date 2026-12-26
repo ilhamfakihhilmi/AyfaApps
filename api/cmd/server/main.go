@@ -2,11 +2,15 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"log"
+	"strings"
 
 	firebase "firebase.google.com/go/v4"
 	"firebase.google.com/go/v4/auth"
 	"github.com/gin-gonic/gin"
+	"google.golang.org/api/option"
 
 	"ayfa-api/internal/config"
 	"ayfa-api/internal/handler"
@@ -26,8 +30,33 @@ func main() {
 
 	if cfg.AppMode == "firebase" {
 		ctx := context.Background()
-		fbCfg := &firebase.Config{ProjectID: cfg.FirebaseProjectID}
-		app, err := firebase.NewApp(ctx, fbCfg)
+		projectID := cfg.FirebaseProjectID
+		var opts []option.ClientOption
+
+		if rawCred := strings.TrimSpace(cfg.FirebaseCredentialsJSON); rawCred != "" {
+			var credBytes []byte
+			if strings.HasPrefix(rawCred, "{") {
+				credBytes = []byte(rawCred)
+			} else {
+				decoded, decErr := base64.StdEncoding.DecodeString(rawCred)
+				if decErr != nil {
+					log.Fatalf("FIREBASE_CREDENTIALS_JSON bukan JSON atau base64 valid: %v", decErr)
+				}
+				credBytes = decoded
+			}
+			if projectID == "" {
+				var parsed struct {
+					ProjectID string `json:"project_id"`
+				}
+				if json.Unmarshal(credBytes, &parsed) == nil && parsed.ProjectID != "" {
+					projectID = parsed.ProjectID
+				}
+			}
+			opts = append(opts, option.WithCredentialsJSON(credBytes))
+		}
+
+		fbCfg := &firebase.Config{ProjectID: projectID}
+		app, err := firebase.NewApp(ctx, fbCfg, opts...)
 		if err != nil {
 			log.Fatalf("Gagal inisialisasi Firebase App: %v", err)
 		}

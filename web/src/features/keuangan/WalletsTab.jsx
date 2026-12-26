@@ -17,7 +17,7 @@ const ICON_MAP = {
 };
 
 export function WalletsTab() {
-  const { familyId, toast } = useApp();
+  const { familyId, toast, confirm } = useApp();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: '', type: 'bank', currency: 'IDR', balance: 0, rateToIdr: 1, isLiquid: true, book: 'keluarga' });
@@ -48,6 +48,11 @@ export function WalletsTab() {
   };
 
   const handleDelete = async (id) => {
+    const ok = await confirm({
+      title: 'Hapus Wallet?',
+      message: 'Wallet akan dipindahkan ke Sampah. Pastikan tidak salah pilih sebelum melanjutkan.',
+    });
+    if (!ok) return;
     try {
       await api.del(`/families/${familyId}/wallets/${id}`);
       toast('Wallet dipindahkan ke sampah.', 'info');

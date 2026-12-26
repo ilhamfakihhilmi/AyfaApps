@@ -19,7 +19,23 @@
     <title>AyFa — Manajemen Keluarga</title>
   </head>
   <body class="bg-cream text-slate-900 dark:bg-dark-bg dark:text-slate-100 antialiased selection:bg-coral/20">
-    <div id="root"></div>
+    <script>
+      try {
+        if (localStorage.getItem('ayfa_theme') === 'dark') {
+          document.documentElement.classList.add('dark');
+        }
+      } catch (e) {}
+    </script>
+    <div id="root">
+      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center">
+        <svg width="72" height="72" viewBox="0 0 128 128" fill="none" aria-label="AyFa">
+          <rect width="128" height="128" rx="32" fill="#0F4C5C" />
+          <circle cx="88" cy="36" r="14" fill="#E07A5F" fill-opacity="0.92" />
+          <path d="M30 68L64 38L98 68V94C98 98.4183 94.4183 102 90 102H38C33.5817 102 30 98.4183 30 94V68Z" fill="#FBF8F3" />
+          <path d="M64 88C64 88 47 77.6 47 67.2C47 62.1 50.9 58 55.8 58C59.1 58 62.1 59.9 64 62.8C65.9 59.9 68.9 58 72.2 58C77.1 58 81 62.1 81 67.2C81 77.6 64 88 64 88Z" fill="#E07A5F" />
+        </svg>
+      </div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

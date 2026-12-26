@@ -15,13 +15,13 @@ export function getApiBase() {
   return BASE;
 }
 
-async function request(path, { method = 'GET', body, headers = {}, isFormData = false, raw = false } = {}) {
-  const token = await tokenGetter();
+async function request(path, { method = 'GET', body, headers = {}, isFormData = false, raw = false, token: explicitToken } = {}) {
+  const token = explicitToken !== undefined ? explicitToken : await tokenGetter();
   const priv = privateSessionGetter();
 
   const reqHeaders = { ...headers };
   if (token) reqHeaders.Authorization = `Bearer ${token}`;
-  if (priv && path.startsWith('/private')) {
+  if (priv && (path.startsWith('/private') || path.includes('/documents'))) {
     reqHeaders['X-Private-Session'] = priv;
   }
   if (!isFormData && body !== undefined) {
@@ -52,7 +52,7 @@ async function request(path, { method = 'GET', body, headers = {}, isFormData = 
 }
 
 export const api = {
-  get: (path) => request(path),
+  get: (path, opts) => request(path, opts),
   post: (path, body) => request(path, { method: 'POST', body }),
   put: (path, body) => request(path, { method: 'PUT', body }),
   del: (path) => request(path, { method: 'DELETE' }),

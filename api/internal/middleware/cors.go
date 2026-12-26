@@ -10,10 +10,10 @@ import (
 func CORS(allowedOrigins string) gin.HandlerFunc {
 	origins := strings.Split(allowedOrigins, ",")
 	for i := range origins {
-		origins[i] = strings.TrimSpace(origins[i])
+		origins[i] = strings.TrimRight(strings.TrimSpace(origins[i]), "/")
 	}
 	return func(c *gin.Context) {
-		origin := c.GetHeader("Origin")
+		origin := strings.TrimRight(c.GetHeader("Origin"), "/")
 		if origin != "" {
 			allow := false
 			for _, o := range origins {

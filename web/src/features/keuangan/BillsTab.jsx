@@ -9,7 +9,7 @@ import { BottomSheet } from '../../components/BottomSheet';
 import { Input, MoneyInput, Select } from '../../components/FormFields';
 
 export function BillsTab() {
-  const { familyId, toast } = useApp();
+  const { familyId, toast, confirm } = useApp();
   const queryClient = useQueryClient();
   const month = currentMonthKey();
   const [createOpen, setCreateOpen] = useState(false);
@@ -62,6 +62,11 @@ export function BillsTab() {
   };
 
   const handleDelete = async (id) => {
+    const ok = await confirm({
+      title: 'Hapus Tagihan Rutin?',
+      message: 'Tagihan ini akan dipindahkan ke Sampah dan dapat dipulihkan jika diperlukan.',
+    });
+    if (!ok) return;
     try {
       await api.del(`/families/${familyId}/bills/${id}`);
       toast('Tagihan dipindahkan ke sampah.', 'info');

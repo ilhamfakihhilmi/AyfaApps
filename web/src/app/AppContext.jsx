@@ -1,11 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'framer-motion';
-import { CheckCircle2, AlertCircle, Info } from 'lucide-react';
+import { CheckCircle2, AlertCircle, AlertTriangle, Info } from 'lucide-react';
 import { auth, isFirebaseConfigured } from '../lib/firebase';
 import { api, setAuthTokenGetter } from '../lib/api';
 import { flushOfflineQueue, getOfflineQueue } from '../lib/offlineQueue';
+import { flushChildOfflineQueue } from '../lib/childOfflineQueue';
 import { useFamilyRealtimeSync } from '../lib/sync';
 
 const AppContext = createContext(null);
@@ -13,9 +14,12 @@ const AppContext = createContext(null);
 export function AppProvider({ children }) {
   const queryClient = useQueryClient();
   const [token, setToken] = useState(() => localStorage.getItem('ayfa_auth_token') || '');
+  const tokenRef = useRef(token);
   const [user, setUser] = useState(null);
   const [family, setFamily] = useState(null);
   const [mode, setMode] = useState('dev');
+  const [aiVisionEnabled, setAiVisionEnabled] = useState(false);
+  const [hasRegisteredUsers, setHasRegisteredUsers] = useState(() => localStorage.getItem('ayfa_has_account') === 'true');
   const [devAccounts, setDevAccounts] = useState([]);
   const [bootLoading, setBootLoading] = useState(true);
   const [theme, setTheme] = useState(() => localStorage.getItem('ayfa_theme') || 'light');
@@ -23,7 +27,82 @@ export function AppProvider({ children }) {
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
   const [offlineCount, setOfflineCount] = useState(() => getOfflineQueue().length);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [quickAddAutoVoice, setQuickAddAutoVoice] = useState(false);
+  const [accountSheetOpen, setAccountSheetOpen] = useState(false);
+  const [pendingInviteCode, setPendingInviteCodeState] = useState(() => {
+    try {
+      const urlCode = new URLSearchParams(window.location.search).get('invite');
+      if (urlCode) {
+        const clean = urlCode.trim().toUpperCase();
+        sessionStorage.setItem('ayfa_pending_invite', clean);
+        const url = new URL(window.location.href);
+        url.searchParams.delete('invite');
+        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+        return clean;
+      }
+      return sessionStorage.getItem('ayfa_pending_invite') || '';
+    } catch {
+      return '';
+    }
+  });
   const [toasts, setToasts] = useState([]);
+  const [confirmState, setConfirmState] = useState(null);
+
+  const confirm = useCallback((options = {}) => {
+    const opts = typeof options === 'string' ? { message: options } : options;
+    return new Promise((resolve) => {
+      setConfirmState({
+        title: opts.title || 'Konfirmasi Hapus',
+        message: opts.message || 'Apakah kamu yakin ingin menghapus data ini?',
+        confirmLabel: opts.confirmLabel || 'Ya, Hapus',
+        cancelLabel: opts.cancelLabel || 'Batal',
+        tone: opts.tone || 'danger',
+        resolve,
+      });
+    });
+  }, []);
+
+  const closeConfirm = useCallback((result) => {
+    setConfirmState((prev) => {
+      prev?.resolve(result);
+      return null;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!confirmState) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') closeConfirm(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [confirmState, closeConfirm]);
+
+  const setPendingInviteCode = useCallback((code) => {
+    const clean = (code || '').trim().toUpperCase();
+    setPendingInviteCodeState(clean);
+    if (clean) sessionStorage.setItem('ayfa_pending_invite', clean);
+    else sessionStorage.removeItem('ayfa_pending_invite');
+  }, []);
+
+  const clearPendingInvite = useCallback(() => {
+    setPendingInviteCodeState('');
+    sessionStorage.removeItem('ayfa_pending_invite');
+  }, []);
+
+  const refreshDevAccounts = useCallback(async () => {
+    try {
+      const accounts = await api.get('/auth/dev-accounts');
+      setDevAccounts(accounts || []);
+    } catch {
+      // ignore in prod / offline
+    }
+  }, []);
+
+  const openQuickAdd = useCallback(({ voice = false } = {}) => {
+    setQuickAddAutoVoice(Boolean(voice));
+    setQuickAddOpen(true);
+  }, []);
 
   const toast = useCallback((message, type = 'success') => {
     const id = `${Date.now()}-${Math.random()}`;
@@ -49,15 +128,23 @@ export function AppProvider({ children }) {
     localStorage.setItem('ayfa_simple_mode', String(simpleMode));
   }, [simpleMode]);
 
-  // Configure API auth getter
+  // Configure API auth getter (reads mutable ref so account switches take effect synchronously)
   useEffect(() => {
     setAuthTokenGetter(async () => {
       if (isFirebaseConfigured && auth?.currentUser) {
         return auth.currentUser.getIdToken();
       }
-      return token || localStorage.getItem('ayfa_auth_token') || '';
+      return tokenRef.current || localStorage.getItem('ayfa_auth_token') || '';
     });
-  }, [token]);
+  }, []);
+
+  const clearApiCaches = useCallback(async () => {
+    await queryClient.cancelQueries().catch(() => {});
+    queryClient.clear();
+    if (typeof caches !== 'undefined') {
+      await caches.delete('ayfa-api-cache').catch(() => {});
+    }
+  }, [queryClient]);
 
   // Bootstrap health + dev accounts + session
   const loadMe = useCallback(async (activeToken) => {
@@ -68,10 +155,19 @@ export function AppProvider({ children }) {
       return;
     }
     try {
-      const data = await api.get('/me');
+      const data = await api.get('/me', activeToken ? { token: activeToken } : undefined);
       setUser(data.user);
       setFamily(data.family || null);
       if (data.mode) setMode(data.mode);
+      if (
+        data.user &&
+        data.user.familyId !== 'fam-ayfa-demo' &&
+        data.user.uid !== 'uid-fakih' &&
+        data.user.uid !== 'uid-intan'
+      ) {
+        localStorage.setItem('ayfa_has_account', 'true');
+        setHasRegisteredUsers(true);
+      }
       if (data.user?.preferences?.theme) setTheme(data.user.preferences.theme);
       if (typeof data.user?.preferences?.simpleMode === 'boolean') {
         setSimpleMode(data.user.preferences.simpleMode);
@@ -90,6 +186,13 @@ export function AppProvider({ children }) {
       try {
         const health = await api.get('/health');
         if (!cancelled && health?.mode) setMode(health.mode);
+        if (!cancelled && typeof health?.aiVisionEnabled === 'boolean') {
+          setAiVisionEnabled(health.aiVisionEnabled);
+        }
+        if (!cancelled && health?.hasRegisteredUsers) {
+          localStorage.setItem('ayfa_has_account', 'true');
+          setHasRegisteredUsers(true);
+        }
         if (health?.mode === 'dev') {
           const accounts = await api.get('/auth/dev-accounts').catch(() => []);
           if (!cancelled) setDevAccounts(accounts || []);
@@ -144,6 +247,13 @@ export function AppProvider({ children }) {
             queryClient.invalidateQueries({ queryKey: ['transactions', family.id] });
             queryClient.invalidateQueries({ queryKey: ['wallets', family.id] });
           }
+          const cRes = await flushChildOfflineQueue(api, family.id);
+          if (cRes.synced > 0) {
+            toast(`${cRes.synced} catatan Si Kecil offline berhasil disinkronkan!`, 'success');
+            queryClient.invalidateQueries({ queryKey: ['childActivities', family.id] });
+            queryClient.invalidateQueries({ queryKey: ['childSummary', family.id] });
+            queryClient.invalidateQueries({ queryKey: ['milkStock', family.id] });
+          }
         } catch {
           // keep queue for next retry
         }
@@ -169,50 +279,64 @@ export function AppProvider({ children }) {
     [toast]
   );
 
+  const onSettingsEvent = useCallback(() => {
+    if (token || auth?.currentUser) {
+      loadMe(token);
+    }
+  }, [loadMe, token]);
+
   useFamilyRealtimeSync({
     familyId: family?.id,
     authToken: token,
     currentUid: user?.uid,
     onPartnerEvent,
+    onSettingsEvent,
     mode,
   });
 
   const loginDev = useCallback(
     async (uid) => {
       const devTok = `dev:${uid}`;
+      tokenRef.current = devTok;
       localStorage.setItem('ayfa_auth_token', devTok);
       sessionStorage.removeItem('ayfa_private_session'); // clear private session when switching user
       setToken(devTok);
       setBootLoading(true);
-      queryClient.clear();
+      await clearApiCaches();
       await loadMe(devTok);
     },
-    [loadMe, queryClient]
+    [clearApiCaches, loadMe]
   );
 
   const loginWithToken = useCallback(
     async (newTok) => {
+      tokenRef.current = newTok;
       localStorage.setItem('ayfa_auth_token', newTok);
       sessionStorage.removeItem('ayfa_private_session');
       setToken(newTok);
       setBootLoading(true);
-      queryClient.clear();
+      await clearApiCaches();
       await loadMe(newTok);
+      refreshDevAccounts();
     },
-    [loadMe, queryClient]
+    [clearApiCaches, loadMe, refreshDevAccounts]
   );
 
   const logout = useCallback(async () => {
+    tokenRef.current = '';
     localStorage.removeItem('ayfa_auth_token');
     sessionStorage.removeItem('ayfa_private_session');
     setToken('');
     setUser(null);
     setFamily(null);
-    queryClient.clear();
+    await clearApiCaches();
     if (isFirebaseConfigured && auth?.currentUser) {
       await signOut(auth).catch(() => {});
     }
-  }, [queryClient]);
+    if (mode === 'dev') {
+      refreshDevAccounts();
+    }
+  }, [clearApiCaches, mode, refreshDevAccounts]);
 
   const toggleTheme = useCallback(async () => {
     const next = theme === 'dark' ? 'light' : 'dark';
@@ -231,12 +355,18 @@ export function AppProvider({ children }) {
     }
   }, [simpleMode, toast, user]);
 
+  const hasRealAccount =
+    hasRegisteredUsers ||
+    devAccounts.some((a) => a.familyId !== 'fam-ayfa-demo' && a.uid !== 'uid-fakih' && a.uid !== 'uid-intan');
+
   const value = {
     token,
     user,
     family,
     familyId: family?.id || '',
     mode,
+    aiVisionEnabled,
+    hasRealAccount,
     devAccounts,
     bootLoading,
     theme,
@@ -245,6 +375,15 @@ export function AppProvider({ children }) {
     offlineCount,
     quickAddOpen,
     setQuickAddOpen,
+    quickAddAutoVoice,
+    setQuickAddAutoVoice,
+    accountSheetOpen,
+    setAccountSheetOpen,
+    pendingInviteCode,
+    setPendingInviteCode,
+    clearPendingInvite,
+    refreshDevAccounts,
+    openQuickAdd,
     refreshOfflineCount,
     refreshMe: () => loadMe(token),
     loginDev,
@@ -253,11 +392,70 @@ export function AppProvider({ children }) {
     toggleTheme,
     toggleSimpleMode,
     toast,
+    confirm,
   };
 
   return (
     <AppContext.Provider value={value}>
       {children}
+      {/* Global Confirmation Dialog */}
+      <AnimatePresence>
+        {confirmState && (
+          <motion.div
+            key="ayfa-confirm-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => closeConfirm(false)}
+            className="fixed inset-0 z-[110] bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="ayfa-confirm-title"
+          >
+            <motion.div
+              key="ayfa-confirm-card"
+              initial={{ opacity: 0, scale: 0.94, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 8 }}
+              transition={{ duration: 0.16 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm rounded-3xl bg-white dark:bg-dark-card border border-slate-200/80 dark:border-dark-border shadow-2xl p-5 space-y-4"
+            >
+              <div className="flex flex-col items-center text-center space-y-2.5">
+                <span className="w-12 h-12 rounded-2xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-300 flex items-center justify-center">
+                  <AlertTriangle className="w-6 h-6" />
+                </span>
+                <h3
+                  id="ayfa-confirm-title"
+                  className="text-base font-extrabold text-slate-900 dark:text-slate-100"
+                >
+                  {confirmState.title}
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {confirmState.message}
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => closeConfirm(false)}
+                  className="min-h-[46px] rounded-2xl bg-slate-100 hover:bg-slate-200/80 dark:bg-dark-bg dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors"
+                >
+                  {confirmState.cancelLabel}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => closeConfirm(true)}
+                  className="min-h-[46px] rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm transition-colors"
+                >
+                  {confirmState.confirmLabel}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[100] w-[calc(100%-24px)] max-w-sm space-y-2 pointer-events-none">
         <AnimatePresence>
           {toasts.map((t) => (

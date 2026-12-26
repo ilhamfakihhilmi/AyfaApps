@@ -32,18 +32,8 @@ func (s *MemoryStore) seedDemoData() {
 		Preferences: domain.UserPreferences{Theme: "light", SimpleMode: false},
 		CreatedAt:   now.AddDate(0, -6, 0),
 	}
-	outsider := domain.User{
-		UID:         "uid-tamu",
-		Email:       "tamu@ayfa.id",
-		DisplayName: "Raka",
-		Role:        "Suami",
-		FamilyID:    "fam-lain",
-		Preferences: domain.UserPreferences{Theme: "light", SimpleMode: false},
-		CreatedAt:   now.AddDate(0, -1, 0),
-	}
 	s.users[fakih.UID] = fakih
 	s.users[intan.UID] = intan
-	s.users[outsider.UID] = outsider
 
 	fam := domain.Family{
 		ID:                   "fam-ayfa-demo",
@@ -220,20 +210,4 @@ func (s *MemoryStore) seedDemoData() {
 	}
 
 	s.families[fam.ID] = fd
-
-	// Create empty separate family for outsider user so isolation tests work smoothly
-	outsiderFam := domain.Family{
-		ID:                   "fam-lain",
-		Name:                 "Keluarga Raka",
-		Timezone:             "Asia/Jakarta",
-		Currency:             "IDR",
-		AllocationNeedsPct:   50,
-		AllocationWantsPct:   30,
-		AllocationSavingsPct: 20,
-		CreatedBy:            outsider.UID,
-		CreatedAt:            outsider.CreatedAt,
-	}
-	ofd := newFamilyData(outsiderFam)
-	ofd.Members[outsider.UID] = domain.Member{UID: outsider.UID, DisplayName: outsider.DisplayName, Email: outsider.Email, Role: outsider.Role, JoinedAt: outsider.CreatedAt}
-	s.families[outsiderFam.ID] = ofd
 }

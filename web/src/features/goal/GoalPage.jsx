@@ -16,7 +16,7 @@ const KIND_META = {
 };
 
 export function GoalPage() {
-  const { familyId, toast } = useApp();
+  const { familyId, toast, confirm } = useApp();
   const queryClient = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
   const [contribGoal, setContribGoal] = useState(null);
@@ -73,6 +73,11 @@ export function GoalPage() {
   };
 
   const handleDelete = async (id) => {
+    const ok = await confirm({
+      title: 'Hapus Goal?',
+      message: 'Goal akan dipindahkan ke Sampah dan dapat dipulihkan jika diperlukan.',
+    });
+    if (!ok) return;
     try {
       await api.del(`/families/${familyId}/goals/${id}`);
       toast('Goal dipindahkan ke sampah.', 'info');

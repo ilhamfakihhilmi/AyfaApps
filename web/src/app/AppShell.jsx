@@ -1,6 +1,8 @@
+import { useEffect } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   CalendarDays,
+  ChevronDown,
   Heart,
   Home,
   Moon,
@@ -8,7 +10,6 @@ import {
   Search,
   Sparkles,
   Sun,
-  Users,
   Wallet,
   WifiOff,
   Wrench,
@@ -16,6 +17,7 @@ import {
 import { useApp } from './AppContext';
 import { AyFaLogo } from '../components/UI';
 import { QuickAddSheet } from '../components/QuickAddSheet';
+import { AccountFamilySheet } from '../components/AccountFamilySheet';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Beranda', icon: Home, end: true },
@@ -29,9 +31,6 @@ export function AppShell() {
   const {
     user,
     family,
-    mode,
-    devAccounts,
-    loginDev,
     theme,
     toggleTheme,
     simpleMode,
@@ -40,53 +39,57 @@ export function AppShell() {
     offlineCount,
     quickAddOpen,
     setQuickAddOpen,
-    toast,
+    quickAddAutoVoice,
+    setQuickAddAutoVoice,
+    accountSheetOpen,
+    setAccountSheetOpen,
+    pendingInviteCode,
   } = useApp();
   const navigate = useNavigate();
 
-  const partnerCandidates = devAccounts.filter((a) => a.familyId === family?.id && a.uid !== user?.uid);
-  const nextPartner = partnerCandidates[0];
-
-  const handleQuickSwitch = async () => {
-    if (!nextPartner) return;
-    await loginDev(nextPartner.uid);
-    toast(`Beralih ke akun ${nextPartner.displayName} (${nextPartner.role})`, 'info');
-  };
+  useEffect(() => {
+    if (pendingInviteCode && user && family) {
+      setAccountSheetOpen(true);
+    }
+  }, [pendingInviteCode, user, family, setAccountSheetOpen]);
 
   return (
     <div className="min-h-screen bg-cream dark:bg-dark-bg flex flex-col">
       {/* Top Bar */}
       <header className="sticky top-0 z-30 bg-cream/90 dark:bg-dark-bg/90 backdrop-blur-md border-b border-slate-200/70 dark:border-dark-border">
         <div className="max-w-3xl mx-auto px-3.5 sm:px-5 h-16 flex items-center justify-between gap-2">
-          <button
-            onClick={() => navigate('/')}
-            className="flex items-center gap-2.5 min-w-0 text-left"
-          >
-            <AyFaLogo size={34} />
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-sm font-extrabold tracking-tight text-teal-deep dark:text-teal-200">AyFa</span>
-                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-coral-soft dark:bg-coral/20 text-coral-dark dark:text-coral">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              aria-label="Ke Beranda"
+              className="shrink-0 rounded-xl active:scale-95 transition-transform"
+            >
+              <AyFaLogo size={34} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setAccountSheetOpen(true)}
+              title="Akun, Ganti Akun & Undang Pasangan"
+              aria-label="Kelola akun dan keluarga"
+              className="min-w-0 text-left rounded-xl px-1.5 py-1 -mx-1.5 hover:bg-slate-200/50 dark:hover:bg-dark-border/60 transition-colors"
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-sm font-extrabold tracking-tight text-teal-deep dark:text-teal-200 truncate">
+                  {user?.displayName || 'AyFa'}
+                </span>
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-coral-soft dark:bg-coral/20 text-coral-dark dark:text-coral shrink-0">
                   {user?.role || 'Keluarga'}
                 </span>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[140px] sm:max-w-[240px]">
-                {family?.name || 'Ruang Keluarga'} • {user?.displayName}
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[175px] sm:max-w-[260px]">
+                {family?.name || 'Ruang Keluarga'}
               </p>
-            </div>
-          </button>
+            </button>
+          </div>
 
-          <div className="flex items-center gap-1 shrink-0">
-            {mode === 'dev' && nextPartner && (
-              <button
-                onClick={handleQuickSwitch}
-                title={`Ganti ke ${nextPartner.displayName}`}
-                className="min-h-[38px] px-2.5 rounded-xl bg-teal-soft dark:bg-teal-deep/40 text-teal-deep dark:text-teal-100 text-[11px] font-bold flex items-center gap-1 hover:opacity-90"
-              >
-                <Users className="w-3.5 h-3.5" />
-                <span className="hidden xs:inline">{nextPartner.displayName}</span>
-              </button>
-            )}
+          <div className="flex items-center gap-0.5 shrink-0">
             <button
               onClick={() => navigate('/praktis?tab=cari')}
               aria-label="Cari & Alat Praktis"
@@ -176,7 +179,18 @@ export function AppShell() {
         </div>
       </nav>
 
-      <QuickAddSheet open={quickAddOpen} onClose={() => setQuickAddOpen(false)} />
+      <QuickAddSheet
+        open={quickAddOpen}
+        autoVoice={quickAddAutoVoice}
+        onClose={() => {
+          setQuickAddAutoVoice(false);
+          setQuickAddOpen(false);
+        }}
+      />
+      <AccountFamilySheet
+        open={accountSheetOpen}
+        onClose={() => setAccountSheetOpen(false)}
+      />
     </div>
   );
 }
