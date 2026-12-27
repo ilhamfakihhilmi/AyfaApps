@@ -32,6 +32,7 @@ import { Badge, Button, Card, EmptyState, Skeleton } from '../../components/UI';
 import { Input, MoneyInput, Select } from '../../components/FormFields';
 import { WARecapPanel } from './WARecapPanel';
 import { AutoCaptureCard } from './AutoCaptureCard';
+import { ClearTransactionsCard } from './ClearTransactionsCard';
 
 const TABS = [
   { id: 'ai', label: 'Chat AI' },
@@ -931,6 +932,8 @@ export function PraktisPage() {
           </Card>
 
           <AutoCaptureCard />
+
+          <ClearTransactionsCard />
 
           <Card className="p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">

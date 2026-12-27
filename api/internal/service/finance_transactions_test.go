@@ -166,3 +166,100 @@ func TestUpdateTransactionAtomicAndLearnCategory(t *testing.T) {
 		t.Fatalf("expected learned rule seblak=>Makan & Minum, got %+v", fam.CategoryRules)
 	}
 }
+
+func TestBulkDeleteTransactionsByScopeAndRollback(t *testing.T) {
+	ctx := context.Background()
+	store := repository.NewMemoryStore("", true)
+	fin := NewFinanceService(store)
+	fam, err := store.GetFamily(ctx, "fam-ayfa-demo")
+	if err != nil {
+		t.Fatalf("get fam: %v", err)
+	}
+	famID := "fam-bulk-del"
+	owner := &domain.User{UID: "u-bulk-1", Email: "b1@ayfa.test", DisplayName: "Fakih", Role: "Suami"}
+	actor := &domain.Member{UID: owner.UID, DisplayName: owner.DisplayName, Email: owner.Email, Role: owner.Role}
+	_ = store.SaveUser(ctx, owner)
+	testFam := *fam
+	testFam.ID = famID
+	testFam.Name = "Keluarga Bulk Delete"
+	_ = store.CreateFamily(ctx, &testFam, actor)
+	_ = store.SaveWallet(ctx, famID, &domain.Wallet{ID: "w-bca", Name: "BCA", Type: "bank", Currency: "IDR", Balance: 10000000}, actor, "create")
+	_ = store.SaveWallet(ctx, famID, &domain.Wallet{ID: "w-gopay", Name: "GoPay", Type: "ewallet", Currency: "IDR", Balance: 500000}, actor, "create")
+
+	seeds := []domain.Transaction{
+		{Type: "expense", Book: "keluarga", WalletID: "w-gopay", Category: "Makan & Minum", Amount: 50000, Date: "2025-11-10", Note: "Kopi 2025"},
+		{Type: "income", Book: "keluarga", WalletID: "w-bca", Category: "Gaji", Amount: 2000000, Date: "2026-11-05", Note: "Bonus Nov"},
+		{Type: "expense", Book: "keluarga", WalletID: "w-gopay", Category: "Makan & Minum", Amount: 30000, Date: "2026-12-20", Note: "Bakso"},
+		{Type: "expense", Book: "usaha", WalletID: "w-bca", Category: "Bahan Baku", Amount: 100000, Date: "2026-12-20", Note: "Tepung"},
+		{Type: "transfer", Book: "keluarga", WalletID: "w-bca", ToWalletID: "w-gopay", Category: "Transfer", Amount: 200000, Date: "2026-12-21", Note: "Top up"},
+	}
+	for i := range seeds {
+		tx := seeds[i]
+		tx.ClientTxID = fmt.Sprintf("bulk-%d", i)
+		if _, _, err := fin.CreateTransaction(ctx, famID, &tx, actor); err != nil {
+			t.Fatalf("seed %d: %v", i, err)
+		}
+	}
+
+	// 1. Validation errors
+	for _, bad := range []BulkDeleteTransactionsInput{
+		{Scope: "invalid"},
+		{Scope: "year", Value: "26"},
+		{Scope: "month", Value: "2026-13"},
+		{Scope: "date", Value: "2026/12/20"},
+	} {
+		if _, err := fin.BulkDeleteTransactions(ctx, famID, bad, actor); err == nil {
+			t.Fatalf("expected validation error for %+v", bad)
+		}
+	}
+
+	// 2. Dry run on all records must NOT delete or mutate balances
+	dry, err := fin.BulkDeleteTransactions(ctx, famID, BulkDeleteTransactionsInput{Scope: "all", DryRun: true}, actor)
+	if err != nil {
+		t.Fatalf("dry run: %v", err)
+	}
+	if dry.MatchedCount != 5 || dry.DeletedCount != 0 || dry.TotalIncome != 2000000 || dry.TotalExpense != 180000 || dry.TransferCount != 1 {
+		t.Fatalf("unexpected dry run result: %+v", dry)
+	}
+
+	// 3. Delete by date (2026-12-20, book=keluarga only)
+	delDateBook, err := fin.BulkDeleteTransactions(ctx, famID, BulkDeleteTransactionsInput{Scope: "date", Value: "2026-12-20", Book: "keluarga"}, actor)
+	if err != nil || delDateBook.DeletedCount != 1 || delDateBook.FailedCount != 0 {
+		t.Fatalf("delete date+book: %+v err=%v", delDateBook, err)
+	}
+	remaining, _ := store.ListTransactions(ctx, famID, false)
+	if len(remaining) != 4 {
+		t.Fatalf("expected 4 remaining after date+book delete, got %d", len(remaining))
+	}
+
+	// 4. Delete by month (2026-12 -> removes remaining 2026-12-20 usaha & 2026-12-21 transfer)
+	delMonth, err := fin.BulkDeleteTransactions(ctx, famID, BulkDeleteTransactionsInput{Scope: "month", Value: "2026-12"}, actor)
+	if err != nil || delMonth.DeletedCount != 2 {
+		t.Fatalf("delete month: %+v err=%v", delMonth, err)
+	}
+
+	// 5. Delete by year (2026 -> removes 2026-11-05 income, keeps 2025-11-10)
+	delYear, err := fin.BulkDeleteTransactions(ctx, famID, BulkDeleteTransactionsInput{Scope: "year", Value: "2026"}, actor)
+	if err != nil || delYear.DeletedCount != 1 {
+		t.Fatalf("delete year: %+v err=%v", delYear, err)
+	}
+	remaining, _ = store.ListTransactions(ctx, famID, false)
+	if len(remaining) != 1 || remaining[0].Date != "2025-11-10" {
+		t.Fatalf("expected only 2025-11-10 left, got %+v", remaining)
+	}
+
+	// 6. Delete all remaining -> wallets must be restored exactly to initial balances & items in trash
+	delAll, err := fin.BulkDeleteTransactions(ctx, famID, BulkDeleteTransactionsInput{Scope: "all"}, actor)
+	if err != nil || delAll.DeletedCount != 1 {
+		t.Fatalf("delete all: %+v err=%v", delAll, err)
+	}
+	bcaAfter, _ := store.GetWallet(ctx, famID, "w-bca")
+	gpAfter, _ := store.GetWallet(ctx, famID, "w-gopay")
+	if bcaAfter.Balance != 10000000 || gpAfter.Balance != 500000 {
+		t.Fatalf("expected wallets restored (10000000, 500000), got (%d, %d)", bcaAfter.Balance, gpAfter.Balance)
+	}
+	trash, _ := store.ListTrash(ctx, famID)
+	if len(trash) != 5 {
+		t.Fatalf("expected 5 soft-deleted txs in trash, got %d", len(trash))
+	}
+}

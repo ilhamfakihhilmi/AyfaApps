@@ -856,3 +856,105 @@ func (s *FinanceService) ContributeGoal(ctx context.Context, familyID, goalID, w
 	enriched := EnrichGoal(*goal, time.Now())
 	return &enriched, nil
 }
+
+type BulkDeleteTransactionsInput struct {
+	Scope  string `json:"scope"`  // all | year | month | date
+	Value  string `json:"value"`  // "" | YYYY | YYYY-MM | YYYY-MM-DD
+	Book   string `json:"book"`   // all | keluarga | usaha
+	DryRun bool   `json:"dryRun"`
+}
+
+type BulkDeleteTransactionsResult struct {
+	Scope         string `json:"scope"`
+	Value         string `json:"value"`
+	Book          string `json:"book"`
+	DryRun        bool   `json:"dryRun"`
+	MatchedCount  int    `json:"matchedCount"`
+	DeletedCount  int    `json:"deletedCount"`
+	FailedCount   int    `json:"failedCount"`
+	TotalIncome   int64  `json:"totalIncome"`
+	TotalExpense  int64  `json:"totalExpense"`
+	TransferCount int    `json:"transferCount"`
+}
+
+func (s *FinanceService) BulkDeleteTransactions(ctx context.Context, familyID string, in BulkDeleteTransactionsInput, actor *domain.Member) (*BulkDeleteTransactionsResult, error) {
+	scope := strings.ToLower(strings.TrimSpace(in.Scope))
+	val := strings.TrimSpace(in.Value)
+	book := strings.ToLower(strings.TrimSpace(in.Book))
+	if book != "keluarga" && book != "usaha" {
+		book = "all"
+	}
+
+	switch scope {
+	case "all":
+		val = ""
+	case "year":
+		yr, err := strconv.Atoi(val)
+		if len(val) != 4 || err != nil || yr < 1900 || yr > 2100 {
+			return nil, errors.New("format tahun tidak valid (gunakan YYYY, mis. 2026)")
+		}
+	case "month":
+		if _, err := time.Parse("2006-01", val); err != nil {
+			return nil, errors.New("format bulan tidak valid (gunakan YYYY-MM, mis. 2026-12)")
+		}
+	case "date":
+		if _, err := time.Parse("2006-01-02", val); err != nil {
+			return nil, errors.New("format tanggal tidak valid (gunakan YYYY-MM-DD, mis. 2026-12-28)")
+		}
+	default:
+		return nil, errors.New("cakupan hapus harus all, year, month, atau date")
+	}
+
+	allItems, err := s.store.ListTransactions(ctx, familyID, false)
+	if err != nil {
+		return nil, err
+	}
+
+	res := &BulkDeleteTransactionsResult{
+		Scope:  scope,
+		Value:  val,
+		Book:   book,
+		DryRun: in.DryRun,
+	}
+	matched := make([]domain.Transaction, 0)
+	for _, tx := range allItems {
+		if book != "all" && tx.Book != book {
+			continue
+		}
+		isMatch := false
+		switch scope {
+		case "all":
+			isMatch = true
+		case "year", "month":
+			isMatch = strings.HasPrefix(tx.Date, val+"-") || tx.Date == val
+		case "date":
+			isMatch = tx.Date == val || strings.HasPrefix(tx.Date, val+"T")
+		}
+		if !isMatch {
+			continue
+		}
+		matched = append(matched, tx)
+		res.MatchedCount++
+		switch tx.Type {
+		case "income":
+			res.TotalIncome += tx.AmountIDR
+		case "expense":
+			res.TotalExpense += tx.AmountIDR
+		case "transfer":
+			res.TransferCount++
+		}
+	}
+
+	if in.DryRun {
+		return res, nil
+	}
+
+	for _, tx := range matched {
+		if err := s.store.SoftDeleteTransactionAtomic(ctx, familyID, tx.ID, actor); err != nil {
+			res.FailedCount++
+			continue
+		}
+		res.DeletedCount++
+	}
+	return res, nil
+}

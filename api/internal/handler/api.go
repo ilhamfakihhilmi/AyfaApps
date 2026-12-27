@@ -728,6 +728,20 @@ func (h *APIHandler) DeleteTransaction(c *gin.Context) {
 	OK(c, gin.H{"deleted": true})
 }
 
+func (h *APIHandler) BulkDeleteTransactions(c *gin.Context) {
+	var req service.BulkDeleteTransactionsInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		Fail(c, http.StatusBadRequest, "INVALID_INPUT", "Parameter hapus transaksi tidak valid")
+		return
+	}
+	res, err := h.finance.BulkDeleteTransactions(c.Request.Context(), c.Param("familyId"), req, middleware.CurrentActor(c))
+	if err != nil {
+		Fail(c, http.StatusBadRequest, "BULK_DELETE_FAILED", err.Error())
+		return
+	}
+	OK(c, res)
+}
+
 // --- Budgets, Bills, Debts, Goals, Assets ---
 
 func (h *APIHandler) ListBudgets(c *gin.Context) {
