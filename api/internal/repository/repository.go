@@ -44,6 +44,7 @@ type Store interface {
 	ListTransactions(ctx context.Context, familyID string, includeDeleted bool) ([]domain.Transaction, error)
 	FindTransactionByClientTxID(ctx context.Context, familyID, clientTxID string) (*domain.Transaction, error)
 	CreateTransactionAtomic(ctx context.Context, familyID string, tx *domain.Transaction, actor *domain.Member) (*domain.Transaction, bool, error)
+	UpdateTransactionAtomic(ctx context.Context, familyID string, updated *domain.Transaction, actor *domain.Member) (*domain.Transaction, error)
 	SoftDeleteTransactionAtomic(ctx context.Context, familyID, id string, actor *domain.Member) error
 	RestoreTransactionAtomic(ctx context.Context, familyID, id string, actor *domain.Member) error
 

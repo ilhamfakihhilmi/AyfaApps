@@ -126,7 +126,7 @@ func TestAIChatVoiceIndonesian(t *testing.T) {
 			t.Fatalf("AIChat failed: %v", err)
 		}
 		d := res.DraftTransaction
-		if d == nil || d.Type != "expense" || d.Amount != 50000 || d.WalletID != "wal-gopay" || d.Category != "Makan & Kopi" || d.AllocationGroup != "wants" {
+		if d == nil || d.Type != "expense" || d.Amount != 50000 || d.WalletID != "wal-gopay" || d.Category != "Makan & Minum" || d.AllocationGroup != "wants" {
 			t.Fatalf("unexpected draft: %+v", d)
 		}
 	})

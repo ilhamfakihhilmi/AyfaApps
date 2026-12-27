@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -590,6 +591,30 @@ func (h *APIHandler) DeleteWallet(c *gin.Context) {
 // --- Transactions ---
 
 func (h *APIHandler) ListTransactions(c *gin.Context) {
+	limitStr := strings.TrimSpace(c.Query("limit"))
+	if c.Query("paginated") == "true" || c.Query("cursor") != "" || limitStr != "" {
+		limit := 25
+		if v, err := strconv.Atoi(limitStr); err == nil && v > 0 {
+			limit = v
+		}
+		page, err := h.finance.QueryTransactionsPage(c.Request.Context(), c.Param("familyId"), service.TransactionFilter{
+			Month:     c.Query("month"),
+			Book:      c.Query("book"),
+			Type:      c.Query("type"),
+			Category:  c.Query("category"),
+			WalletID:  c.Query("walletId"),
+			CreatedBy: c.Query("createdBy"),
+			Query:     c.Query("q"),
+			Cursor:    c.Query("cursor"),
+			Limit:     limit,
+		})
+		if err != nil {
+			Fail(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+			return
+		}
+		OK(c, page)
+		return
+	}
 	items, err := h.store.ListTransactions(c.Request.Context(), c.Param("familyId"), false)
 	if err != nil {
 		Fail(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
@@ -598,6 +623,9 @@ func (h *APIHandler) ListTransactions(c *gin.Context) {
 	book := strings.ToLower(c.Query("book"))
 	txType := strings.ToLower(c.Query("type"))
 	month := c.Query("month")
+	cat := strings.ToLower(strings.TrimSpace(c.Query("category")))
+	walletID := strings.TrimSpace(c.Query("walletId"))
+	createdBy := strings.ToLower(strings.TrimSpace(c.Query("createdBy")))
 	q := strings.ToLower(strings.TrimSpace(c.Query("q")))
 	out := make([]domain.Transaction, 0, len(items))
 	for _, tx := range items {
@@ -607,15 +635,52 @@ func (h *APIHandler) ListTransactions(c *gin.Context) {
 		if txType != "" && txType != "all" && tx.Type != txType {
 			continue
 		}
-		if month != "" && !strings.HasPrefix(tx.Date, month) {
+		if month != "" && month != "all" && !strings.HasPrefix(tx.Date, month) {
 			continue
 		}
-		if q != "" && !strings.Contains(strings.ToLower(tx.Category+" "+tx.Note+" "+tx.WalletName+" "+tx.CreatedByName), q) {
+		if cat != "" && cat != "all" && strings.ToLower(strings.TrimSpace(tx.Category)) != cat {
+			continue
+		}
+		if walletID != "" && walletID != "all" && tx.WalletID != walletID && tx.ToWalletID != walletID {
+			continue
+		}
+		if createdBy != "" && createdBy != "all" &&
+			strings.ToLower(tx.CreatedBy) != createdBy &&
+			strings.ToLower(strings.TrimSpace(tx.CreatedByName)) != createdBy {
+			continue
+		}
+		if q != "" && !strings.Contains(strings.ToLower(tx.Category+" "+tx.Note+" "+tx.WalletName+" "+tx.ToWalletName+" "+tx.CreatedByName+" "+tx.RawText), q) {
 			continue
 		}
 		out = append(out, tx)
 	}
 	OK(c, out)
+}
+
+func (h *APIHandler) UpdateTransaction(c *gin.Context) {
+	var req struct {
+		domain.Transaction
+		LearnCategory bool   `json:"learnCategory"`
+		LearnKeyword  string `json:"learnKeyword"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		Fail(c, http.StatusBadRequest, "INVALID_INPUT", "Data transaksi tidak valid")
+		return
+	}
+	updated, err := h.finance.UpdateTransaction(
+		c.Request.Context(),
+		c.Param("familyId"),
+		c.Param("id"),
+		&req.Transaction,
+		req.LearnCategory,
+		req.LearnKeyword,
+		middleware.CurrentActor(c),
+	)
+	if err != nil {
+		Fail(c, http.StatusBadRequest, "TX_UPDATE_FAILED", err.Error())
+		return
+	}
+	OK(c, updated)
 }
 
 func (h *APIHandler) CreateTransaction(c *gin.Context) {

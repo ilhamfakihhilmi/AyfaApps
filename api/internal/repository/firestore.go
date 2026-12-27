@@ -492,6 +492,136 @@ func (s *FirestoreStore) CreateTransactionAtomic(ctx context.Context, familyID s
 	return newTx, false, nil
 }
 
+func (s *FirestoreStore) UpdateTransactionAtomic(ctx context.Context, familyID string, updated *domain.Transaction, actor *domain.Member) (*domain.Transaction, error) {
+	var result domain.Transaction
+	err := s.client.RunTransaction(ctx, func(ctx context.Context, ftx *firestore.Transaction) error {
+		txRef := s.famCol(familyID, "transactions").Doc(updated.ID)
+		txSnap, err := ftx.Get(txRef)
+		if err != nil {
+			return mapNotFound(err)
+		}
+		var oldTx domain.Transaction
+		if err := txSnap.DataTo(&oldTx); err != nil {
+			return err
+		}
+		if oldTx.DeletedAt != nil {
+			return ErrNotFound
+		}
+
+		// Collect all unique wallet IDs and read ALL before any writes (Firestore transaction rule).
+		walletIDs := make([]string, 0, 4)
+		seen := make(map[string]bool, 4)
+		for _, wid := range []string{oldTx.WalletID, oldTx.ToWalletID, updated.WalletID, updated.ToWalletID} {
+			if wid != "" && !seen[wid] {
+				seen[wid] = true
+				walletIDs = append(walletIDs, wid)
+			}
+		}
+		wallets := make(map[string]*domain.Wallet, len(walletIDs))
+		for _, wid := range walletIDs {
+			snap, err := ftx.Get(s.famCol(familyID, "wallets").Doc(wid))
+			if err != nil {
+				return mapNotFound(err)
+			}
+			var w domain.Wallet
+			if err := snap.DataTo(&w); err != nil {
+				return err
+			}
+			wallets[wid] = &w
+		}
+
+		now := time.Now()
+		// 1. Reverse old transaction balance impact
+		oldW := wallets[oldTx.WalletID]
+		switch oldTx.Type {
+		case "income":
+			oldW.Balance -= oldTx.Amount
+		case "expense":
+			oldW.Balance += oldTx.Amount
+		case "transfer":
+			oldW.Balance += oldTx.Amount
+			if oldTW, ok := wallets[oldTx.ToWalletID]; ok {
+				credit := oldTx.Amount
+				if oldTW.Currency != oldW.Currency {
+					if oldTW.Currency == "IDR" {
+						credit = oldTx.AmountIDR
+					} else if oldTW.RateToIDR > 0 {
+						credit = (oldTx.AmountIDR * 100) / oldTW.RateToIDR
+					}
+				}
+				oldTW.Balance -= credit
+			}
+		}
+
+		// 2. Apply new transaction balance impact
+		newW, ok := wallets[updated.WalletID]
+		if !ok || newW.DeletedAt != nil {
+			return ErrNotFound
+		}
+		res := *updated
+		res.ClientTxID = oldTx.ClientTxID
+		res.CreatedBy = oldTx.CreatedBy
+		res.CreatedByName = oldTx.CreatedByName
+		res.CreatedAt = oldTx.CreatedAt
+		if res.RawText == "" {
+			res.RawText = oldTx.RawText
+		}
+		if res.ReceiptRef == "" {
+			res.ReceiptRef = oldTx.ReceiptRef
+		}
+		res.Currency = newW.Currency
+		res.AmountIDR = domain.ComputeBalanceIDR(res.Amount, newW.Currency, newW.RateToIDR)
+		res.WalletName = newW.Name
+		switch res.Type {
+		case "income":
+			newW.Balance += res.Amount
+			res.ToWalletID = ""
+			res.ToWalletName = ""
+		case "expense":
+			newW.Balance -= res.Amount
+			res.ToWalletID = ""
+			res.ToWalletName = ""
+		case "transfer":
+			newTW, ok := wallets[res.ToWalletID]
+			if !ok || newTW.DeletedAt != nil {
+				return ErrNotFound
+			}
+			res.ToWalletName = newTW.Name
+			newW.Balance -= res.Amount
+			credit := res.Amount
+			if newTW.Currency != newW.Currency {
+				if newTW.Currency == "IDR" {
+					credit = res.AmountIDR
+				} else if newTW.RateToIDR > 0 {
+					credit = (res.AmountIDR * 100) / newTW.RateToIDR
+				}
+			}
+			newTW.Balance += credit
+		default:
+			return fmt.Errorf("tipe transaksi tidak valid: %s", res.Type)
+		}
+
+		// 3. Persist all touched wallets and the updated transaction
+		for wid, w := range wallets {
+			w.BalanceIDR = domain.ComputeBalanceIDR(w.Balance, w.Currency, w.RateToIDR)
+			w.UpdatedAt = now
+			if err := ftx.Set(s.famCol(familyID, "wallets").Doc(wid), w); err != nil {
+				return err
+			}
+		}
+		if err := ftx.Set(txRef, &res); err != nil {
+			return err
+		}
+		result = res
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.publish(familyID, "transactions", "update", actor, fmt.Sprintf("Transaksi %s diperbarui", result.Category))
+	return &result, nil
+}
+
 func (s *FirestoreStore) adjustTxAndWallets(ctx context.Context, familyID, id string, reverse bool, actor *domain.Member) error {
 	var category string
 	err := s.client.RunTransaction(ctx, func(ctx context.Context, ftx *firestore.Transaction) error {

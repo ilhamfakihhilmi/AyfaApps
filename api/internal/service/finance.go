@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -80,6 +82,281 @@ type NetWorthData struct {
 type BudgetStatus struct {
 	Budget domain.Budget `json:"budget"`
 	Spent  int64         `json:"spent"`
+}
+
+type TransactionFilter struct {
+	Month     string // YYYY-MM (or "" / "all")
+	Book      string // all | keluarga | usaha
+	Type      string // all | income | expense | transfer
+	Category  string
+	WalletID  string
+	CreatedBy string
+	Query     string
+	Cursor    string
+	Limit     int
+}
+
+type TransactionPageSummary struct {
+	TotalIncome   int64 `json:"totalIncome"`
+	TotalExpense  int64 `json:"totalExpense"`
+	NetCashflow   int64 `json:"netCashflow"`
+	TransferTotal int64 `json:"transferTotal"`
+	TransferCount int   `json:"transferCount"`
+}
+
+type DailyTransactionTotal struct {
+	Date    string `json:"date"`
+	Income  int64  `json:"income"`
+	Expense int64  `json:"expense"`
+	Net     int64  `json:"net"`
+	Count   int    `json:"count"`
+}
+
+type TransactionPageResponse struct {
+	Items               []domain.Transaction             `json:"items"`
+	NextCursor          string                           `json:"nextCursor"`
+	HasMore             bool                             `json:"hasMore"`
+	TotalCount          int                              `json:"totalCount"`
+	Summary             TransactionPageSummary           `json:"summary"`
+	DailyTotals         map[string]DailyTransactionTotal `json:"dailyTotals"`
+	AvailableCategories []string                         `json:"availableCategories"`
+	Timezone            string                           `json:"timezone"`
+}
+
+func encodeTxCursor(tx domain.Transaction) string {
+	raw := fmt.Sprintf("%s|%d|%s", tx.Date, tx.CreatedAt.UnixNano(), tx.ID)
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
+func decodeTxCursor(cur string) (date string, unixNano int64, id string, ok bool) {
+	if strings.TrimSpace(cur) == "" {
+		return "", 0, "", false
+	}
+	b, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(cur))
+	if err != nil {
+		return "", 0, "", false
+	}
+	parts := strings.SplitN(string(b), "|", 3)
+	if len(parts) != 3 {
+		return "", 0, "", false
+	}
+	ns, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil {
+		return "", 0, "", false
+	}
+	return parts[0], ns, parts[2], true
+}
+
+func txComesAfterCursor(tx domain.Transaction, cDate string, cNano int64, cID string) bool {
+	if tx.Date != cDate {
+		return tx.Date < cDate
+	}
+	tNano := tx.CreatedAt.UnixNano()
+	if tNano != cNano {
+		return tNano < cNano
+	}
+	return tx.ID < cID
+}
+
+func (s *FinanceService) QueryTransactionsPage(ctx context.Context, familyID string, f TransactionFilter) (*TransactionPageResponse, error) {
+	tz := "Asia/Jakarta"
+	if fam, err := s.store.GetFamily(ctx, familyID); err == nil && fam != nil && strings.TrimSpace(fam.Timezone) != "" {
+		tz = fam.Timezone
+	}
+	allItems, err := s.store.ListTransactions(ctx, familyID, false)
+	if err != nil {
+		return nil, err
+	}
+
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 25
+	}
+	if limit > 100 {
+		limit = 100
+	}
+
+	book := strings.ToLower(strings.TrimSpace(f.Book))
+	txType := strings.ToLower(strings.TrimSpace(f.Type))
+	month := strings.TrimSpace(f.Month)
+	catFilter := strings.ToLower(strings.TrimSpace(f.Category))
+	walletFilter := strings.TrimSpace(f.WalletID)
+	creatorFilter := strings.ToLower(strings.TrimSpace(f.CreatedBy))
+	q := strings.ToLower(strings.TrimSpace(f.Query))
+
+	catSet := make(map[string]bool)
+	filtered := make([]domain.Transaction, 0, len(allItems))
+	daily := make(map[string]DailyTransactionTotal)
+	var summary TransactionPageSummary
+
+	for _, tx := range allItems {
+		if tx.Category != "" {
+			catSet[tx.Category] = true
+		}
+		if month != "" && month != "all" && !strings.HasPrefix(tx.Date, month) {
+			continue
+		}
+		if book != "" && book != "all" && tx.Book != book {
+			continue
+		}
+		if txType != "" && txType != "all" && tx.Type != txType {
+			continue
+		}
+		if catFilter != "" && catFilter != "all" && strings.ToLower(strings.TrimSpace(tx.Category)) != catFilter {
+			continue
+		}
+		if walletFilter != "" && walletFilter != "all" && tx.WalletID != walletFilter && tx.ToWalletID != walletFilter {
+			continue
+		}
+		if creatorFilter != "" && creatorFilter != "all" &&
+			strings.ToLower(tx.CreatedBy) != creatorFilter &&
+			strings.ToLower(strings.TrimSpace(tx.CreatedByName)) != creatorFilter {
+			continue
+		}
+		if q != "" {
+			hay := strings.ToLower(tx.Category + " " + tx.Note + " " + tx.WalletName + " " + tx.ToWalletName + " " + tx.CreatedByName + " " + tx.RawText)
+			if !strings.Contains(hay, q) {
+				continue
+			}
+		}
+
+		filtered = append(filtered, tx)
+
+		// Compute summary & daily totals across ALL matching records (transfers excluded from income/expense/net).
+		dt := daily[tx.Date]
+		dt.Date = tx.Date
+		dt.Count++
+		switch tx.Type {
+		case "income":
+			summary.TotalIncome += tx.AmountIDR
+			dt.Income += tx.AmountIDR
+		case "expense":
+			summary.TotalExpense += tx.AmountIDR
+			dt.Expense += tx.AmountIDR
+		case "transfer":
+			summary.TransferTotal += tx.AmountIDR
+			summary.TransferCount++
+		}
+		dt.Net = dt.Income - dt.Expense
+		daily[tx.Date] = dt
+	}
+	summary.NetCashflow = summary.TotalIncome - summary.TotalExpense
+
+	// Deterministic sort: Date DESC, CreatedAt DESC, ID DESC
+	sort.Slice(filtered, func(i, j int) bool {
+		if filtered[i].Date != filtered[j].Date {
+			return filtered[i].Date > filtered[j].Date
+		}
+		ti, tj := filtered[i].CreatedAt.UnixNano(), filtered[j].CreatedAt.UnixNano()
+		if ti != tj {
+			return ti > tj
+		}
+		return filtered[i].ID > filtered[j].ID
+	})
+
+	// Cursor slicing
+	startIdx := 0
+	if cDate, cNano, cID, ok := decodeTxCursor(f.Cursor); ok {
+		startIdx = len(filtered)
+		for i, tx := range filtered {
+			if txComesAfterCursor(tx, cDate, cNano, cID) {
+				startIdx = i
+				break
+			}
+		}
+	}
+
+	pageItems := make([]domain.Transaction, 0, limit)
+	hasMore := false
+	nextCursor := ""
+	if startIdx < len(filtered) {
+		endIdx := startIdx + limit
+		if endIdx < len(filtered) {
+			hasMore = true
+		} else {
+			endIdx = len(filtered)
+		}
+		pageItems = append(pageItems, filtered[startIdx:endIdx]...)
+		if hasMore && len(pageItems) > 0 {
+			nextCursor = encodeTxCursor(pageItems[len(pageItems)-1])
+		}
+	}
+
+	availCats := make([]string, 0, len(catSet))
+	for k := range catSet {
+		availCats = append(availCats, k)
+	}
+	sort.Strings(availCats)
+
+	return &TransactionPageResponse{
+		Items:               pageItems,
+		NextCursor:          nextCursor,
+		HasMore:             hasMore,
+		TotalCount:          len(filtered),
+		Summary:             summary,
+		DailyTotals:         daily,
+		AvailableCategories: availCats,
+		Timezone:            tz,
+	}, nil
+}
+
+func (s *FinanceService) UpdateTransaction(ctx context.Context, familyID, txID string, patch *domain.Transaction, learnCategory bool, learnKeyword string, actor *domain.Member) (*domain.Transaction, error) {
+	if patch.Amount <= 0 {
+		return nil, errors.New("nominal harus lebih besar dari 0")
+	}
+	if patch.Type != "income" && patch.Type != "expense" && patch.Type != "transfer" {
+		return nil, errors.New("tipe transaksi harus income, expense, atau transfer")
+	}
+	if patch.WalletID == "" {
+		return nil, errors.New("wallet sumber wajib dipilih")
+	}
+	if patch.Type == "transfer" && (patch.ToWalletID == "" || patch.ToWalletID == patch.WalletID) {
+		return nil, errors.New("wallet tujuan transfer wajib berbeda dari wallet sumber")
+	}
+	if patch.Book != "usaha" {
+		patch.Book = "keluarga"
+	}
+	if patch.AllocationGroup != "needs" && patch.AllocationGroup != "wants" && patch.AllocationGroup != "savings" {
+		if patch.Type == "transfer" {
+			patch.AllocationGroup = "savings"
+		} else {
+			patch.AllocationGroup = "needs"
+		}
+	}
+	if strings.TrimSpace(patch.Category) == "" {
+		if patch.Type == "transfer" {
+			patch.Category = "Transfer"
+		} else if patch.Type == "income" {
+			patch.Category = "Pemasukan Lainnya"
+		} else {
+			patch.Category = "Pengeluaran Lainnya"
+		}
+	} else {
+		patch.Category = strings.TrimSpace(patch.Category)
+	}
+	if strings.TrimSpace(patch.Date) == "" {
+		patch.Date = time.Now().Format("2006-01-02")
+	}
+	patch.ID = txID
+	updated, err := s.store.UpdateTransactionAtomic(ctx, familyID, patch, actor)
+	if err != nil {
+		return nil, err
+	}
+	if learnCategory && updated.Type != "transfer" && updated.Category != "" {
+		kw := normalizeKeyword(firstNonEmpty(learnKeyword, extractLearnKeyword(updated.Note)))
+		if len(kw) >= 2 {
+			if fam, err := s.store.GetFamily(ctx, familyID); err == nil && fam != nil {
+				if fam.CategoryRules == nil {
+					fam.CategoryRules = make(map[string]string)
+				}
+				if len(fam.CategoryRules) < 200 {
+					fam.CategoryRules[kw] = updated.Category
+					_ = s.store.UpdateFamily(ctx, fam)
+				}
+			}
+		}
+	}
+	return updated, nil
 }
 
 type ReportsData struct {

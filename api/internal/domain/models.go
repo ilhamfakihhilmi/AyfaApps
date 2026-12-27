@@ -130,6 +130,7 @@ type Transaction struct {
 	CreatedBy       string     `json:"createdBy" firestore:"createdBy"`
 	CreatedByName   string     `json:"createdByName" firestore:"createdByName"`
 	ReceiptRef      string     `json:"receiptRef,omitempty" firestore:"receiptRef"`
+	RawText         string     `json:"rawText,omitempty" firestore:"rawText"`
 	DeletedAt       *time.Time `json:"deletedAt,omitempty" firestore:"deletedAt"`
 	CreatedAt       time.Time  `json:"createdAt" firestore:"createdAt"`
 }

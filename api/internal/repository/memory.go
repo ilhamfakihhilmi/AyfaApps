@@ -698,6 +698,62 @@ func (s *MemoryStore) CreateTransactionAtomic(_ context.Context, familyID string
 	return &cp, false, nil
 }
 
+func (s *MemoryStore) UpdateTransactionAtomic(_ context.Context, familyID string, updated *domain.Transaction, actor *domain.Member) (*domain.Transaction, error) {
+	s.mu.Lock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	oldTx, ok := fd.Transactions[updated.ID]
+	if !ok || oldTx.DeletedAt != nil {
+		s.mu.Unlock()
+		return nil, ErrNotFound
+	}
+	w, ok := fd.Wallets[updated.WalletID]
+	if !ok || w.DeletedAt != nil {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("%w: wallet sumber tidak ditemukan", ErrNotFound)
+	}
+	if err := applyTxToWallets(fd, &oldTx, true); err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	updated.ClientTxID = oldTx.ClientTxID
+	updated.CreatedBy = oldTx.CreatedBy
+	updated.CreatedByName = oldTx.CreatedByName
+	updated.CreatedAt = oldTx.CreatedAt
+	if updated.RawText == "" {
+		updated.RawText = oldTx.RawText
+	}
+	if updated.ReceiptRef == "" {
+		updated.ReceiptRef = oldTx.ReceiptRef
+	}
+	updated.Currency = w.Currency
+	updated.AmountIDR = domain.ComputeBalanceIDR(updated.Amount, w.Currency, w.RateToIDR)
+	updated.WalletName = w.Name
+	if updated.Type == "transfer" && updated.ToWalletID != "" {
+		if tw, ok := fd.Wallets[updated.ToWalletID]; ok {
+			updated.ToWalletName = tw.Name
+		}
+	} else {
+		updated.ToWalletID = ""
+		updated.ToWalletName = ""
+	}
+	if err := applyTxToWallets(fd, updated, false); err != nil {
+		_ = applyTxToWallets(fd, &oldTx, false)
+		s.mu.Unlock()
+		return nil, err
+	}
+	fd.Transactions[updated.ID] = *updated
+	s.persistLocked()
+	s.mu.Unlock()
+
+	s.publish(familyID, "transactions", "update", actor, fmt.Sprintf("Transaksi %s diperbarui", updated.Category))
+	cp := *updated
+	return &cp, nil
+}
+
 func (s *MemoryStore) SoftDeleteTransactionAtomic(_ context.Context, familyID, id string, actor *domain.Member) error {
 	s.mu.Lock()
 	fd, err := s.getFamLocked(familyID)

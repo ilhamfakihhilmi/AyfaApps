@@ -343,6 +343,59 @@ func formatRupiahSimple(v int64) string {
 	return "Rp " + string(out)
 }
 
+var foodDrinkKeywords = []string{
+	"seblak", "kebab", "kopi", "makan", "minum", "bakso", "mie", "soto", "sate",
+	"ayam", "nasi", "warteg", "resto", "cafe", "kafe", "jajan", "boba", "es teh",
+	"jus", "sarapan", "gorengan", "martabak", "pizza", "burger", "sushi", "roti",
+	"kue", "snack", "cemilan", "gofood", "grabfood", "shopeefood", "warung",
+	"kantin", "nongkrong", "teh", "susu kocok", "geprek", "padang", "pecel",
+	"siomay", "batagor", "cilok", "cireng", "bubur", "dimsum", "ramen",
+}
+
+// AutoCategorizeExpense picks the best expense category, always prioritizing learned user rules.
+func AutoCategorizeExpense(text string, rules map[string]string) (category, allocGroup string) {
+	if _, ruleCat := matchCategoryRule(rules, text); ruleCat != "" {
+		return ruleCat, "needs"
+	}
+	lower := strings.ToLower(text)
+	// Grocery/minimarket receipts often contain items like roti/susu/teh -> classify as Belanja Bulanan first.
+	if strings.Contains(lower, "indomaret") || strings.Contains(lower, "alfamart") || strings.Contains(lower, "superindo") || strings.Contains(lower, "hypermart") || strings.Contains(lower, "transmart") || strings.Contains(lower, "alfamidi") {
+		return "Belanja Bulanan", "needs"
+	}
+	for _, kw := range foodDrinkKeywords {
+		if len(kw) <= 3 {
+			re := regexp.MustCompile(`\b` + regexp.QuoteMeta(kw) + `\b`)
+			if re.MatchString(lower) {
+				return "Makan & Minum", "wants"
+			}
+			continue
+		}
+		if strings.Contains(lower, kw) {
+			return "Makan & Minum", "wants"
+		}
+	}
+	switch {
+	case strings.Contains(lower, "spbu") || strings.Contains(lower, "pertamina") || strings.Contains(lower, "bensin") || strings.Contains(lower, "tol") || strings.Contains(lower, "ojol") || strings.Contains(lower, "transport") || strings.Contains(lower, "parkir") || strings.Contains(lower, "grab") || strings.Contains(lower, "gojek"):
+		return "Transportasi", "needs"
+	case strings.Contains(lower, "listrik") || strings.Contains(lower, "internet") || strings.Contains(lower, "indihome") || strings.Contains(lower, "pln") || strings.Contains(lower, "wifi") || strings.Contains(lower, "pdam") || strings.Contains(lower, "pulsa"):
+		return "Tagihan Utilitas", "needs"
+	case strings.Contains(lower, "obat") || strings.Contains(lower, "dokter") || strings.Contains(lower, "apotek") || strings.Contains(lower, "klinik") || strings.Contains(lower, "kesehatan") || strings.Contains(lower, "rs ") || strings.Contains(lower, "rumah sakit"):
+		return "Kesehatan", "needs"
+	case strings.Contains(lower, "popok") || strings.Contains(lower, "diapers") || strings.Contains(lower, "pampers") || strings.Contains(lower, "susu") || strings.Contains(lower, "bayi"):
+		return "Kebutuhan Bayi", "needs"
+	case strings.Contains(lower, "sekolah") || strings.Contains(lower, "spp") || strings.Contains(lower, "anak"):
+		return "Anak & Sekolah", "needs"
+	case strings.Contains(lower, "bahan"):
+		return "Bahan Baku", "needs"
+	case strings.Contains(lower, "nonton") || strings.Contains(lower, "bioskop") || strings.Contains(lower, "liburan") || strings.Contains(lower, "hiburan") || strings.Contains(lower, "mainan"):
+		return "Hiburan Keluarga", "wants"
+	case strings.Contains(lower, "tokopedia") || strings.Contains(lower, "shopee") || strings.Contains(lower, "lazada") || strings.Contains(lower, "blibli"):
+		return "Belanja Online", "wants"
+	default:
+		return "Belanja Bulanan", "needs"
+	}
+}
+
 func (s *ToolsService) AIChat(ctx context.Context, familyID, message string) (*AIChatResponse, error) {
 	msg := strings.TrimSpace(message)
 	lower := strings.ToLower(msg)
@@ -410,22 +463,12 @@ func (s *ToolsService) AIChat(ctx context.Context, familyID, message string) (*A
 			} else {
 				category = "Pemasukan Lainnya"
 			}
-		} else if strings.Contains(lower, "kopi") || strings.Contains(lower, "makan") || strings.Contains(lower, "nongkrong") || strings.Contains(lower, "resto") || strings.Contains(lower, "bakso") || strings.Contains(lower, "sarapan") || strings.Contains(lower, "jajan") {
-			category = "Makan & Kopi"
-			alloc = "wants"
-		} else if strings.Contains(lower, "bensin") || strings.Contains(lower, "tol") || strings.Contains(lower, "ojol") || strings.Contains(lower, "transport") || strings.Contains(lower, "parkir") || strings.Contains(lower, "grab") || strings.Contains(lower, "gojek") {
-			category = "Transportasi"
-		} else if strings.Contains(lower, "listrik") || strings.Contains(lower, "internet") || strings.Contains(lower, "pln") || strings.Contains(lower, "wifi") || strings.Contains(lower, "pdam") || strings.Contains(lower, "pulsa") {
-			category = "Tagihan Utilitas"
-		} else if strings.Contains(lower, "obat") || strings.Contains(lower, "dokter") || strings.Contains(lower, "apotek") || strings.Contains(lower, "klinik") || strings.Contains(lower, "kesehatan") {
-			category = "Kesehatan"
-		} else if strings.Contains(lower, "sekolah") || strings.Contains(lower, "spp") || strings.Contains(lower, "susu") || strings.Contains(lower, "popok") || strings.Contains(lower, "anak") {
-			category = "Anak & Sekolah"
-		} else if strings.Contains(lower, "bahan") {
-			category = "Bahan Baku"
-		} else if strings.Contains(lower, "nonton") || strings.Contains(lower, "bioskop") || strings.Contains(lower, "liburan") || strings.Contains(lower, "hiburan") || strings.Contains(lower, "mainan") {
-			category = "Hiburan Keluarga"
-			alloc = "wants"
+		} else {
+			var rules map[string]string
+			if fam, err := s.store.GetFamily(ctx, familyID); err == nil && fam != nil {
+				rules = fam.CategoryRules
+			}
+			category, alloc = AutoCategorizeExpense(msg, rules)
 		}
 
 		srcW, dstW := detectWallets(msg, wallets)
@@ -1143,24 +1186,7 @@ func (s *ToolsService) ParseReceipt(ctx context.Context, familyID string, in Rec
 		category = "Pemasukan Lainnya"
 		alloc = "needs"
 	default:
-		if strings.Contains(lower, "kopi") || strings.Contains(lower, "cafe") || strings.Contains(lower, "resto") || strings.Contains(lower, "warung") || strings.Contains(lower, "makan") {
-			category = "Makan & Kopi"
-			alloc = "wants"
-		} else if strings.Contains(lower, "spbu") || strings.Contains(lower, "pertamina") || strings.Contains(lower, "bensin") || strings.Contains(lower, "tol") || strings.Contains(lower, "gojek") || strings.Contains(lower, "grab") {
-			category = "Transportasi"
-		} else if strings.Contains(lower, "indomaret") || strings.Contains(lower, "alfamart") || strings.Contains(lower, "superindo") || strings.Contains(lower, "belanja") {
-			category = "Belanja Bulanan"
-		} else if strings.Contains(lower, "pln") || strings.Contains(lower, "listrik") || strings.Contains(lower, "indihome") || strings.Contains(lower, "wifi") || strings.Contains(lower, "pdam") || strings.Contains(lower, "pulsa") {
-			category = "Tagihan Utilitas"
-		} else if strings.Contains(lower, "apotek") || strings.Contains(lower, "klinik") || strings.Contains(lower, "obat") || strings.Contains(lower, "rs ") || strings.Contains(lower, "rumah sakit") {
-			category = "Kesehatan"
-		} else if strings.Contains(lower, "tokopedia") || strings.Contains(lower, "shopee") || strings.Contains(lower, "lazada") || strings.Contains(lower, "blibli") {
-			category = "Belanja Online"
-			alloc = "wants"
-		}
-	}
-	if _, ruleCat := matchCategoryRule(rules, combined); ruleCat != "" {
-		category = ruleCat
+		category, alloc = AutoCategorizeExpense(combined, rules)
 	}
 
 	note := "Hasil scan struk"

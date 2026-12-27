@@ -325,7 +325,7 @@ func (s *ToolsService) parseVoiceWithGemini(ctx context.Context, in VoiceParseIn
 			"2. Jangan pernah mengarang angka, nominal, tanggal, atau KM yang tidak disebut user. Jika tidak ada, isi 0 atau \"\".\n"+
 			"3. Format tanggal: YYYY-MM-DD (untuk date, dueDate, nextMaintenanceDate, warrantyUntil). Format waktu acara: YYYY-MM-DDTHH:MM (untuk startAt, endAt). Hitung tanggal relatif (besok, lusa, kemarin, kamis depan, 3 bulan lagi) berdasarkan hari ini (%s, %s WIB).\n"+
 			"4. Untuk maintenance_servis: jika user menyebut biaya servis, isi amount = biaya servis (rupiah) dan walletHint = metode bayar jika disebut.\n"+
-			"5. Gunakan aturan kategori yang dipelajari user bila kata kunci cocok.\n"+
+			"5. Gunakan aturan kategori yang dipelajari user bila kata kunci cocok. Untuk makanan & minuman (seperti seblak, kebab, kopi, bakso, mie, jajan, boba), gunakan kategori \"Makan & Minum\".\n"+
 			"6. Isi note/description secara ringkas dan rapi dalam Bahasa Indonesia (jangan sekadar mengulang kata pengisi seperti 'tadi habis').\n"+
 			"7. Untuk field opsional berikut, isi dengan nilai yang diizinkan atau \"\" jika tidak relevan dengan intent:\n"+
 			"   - txType: expense | income | transfer\n"+
@@ -1151,22 +1151,8 @@ func parseVoiceLocalFallback(in VoiceParseInput, famCtx VoiceFamilyContext) *Voi
 			} else {
 				category = "Pemasukan Lainnya"
 			}
-		} else if strings.Contains(lower, "kopi") || strings.Contains(lower, "makan") || strings.Contains(lower, "nongkrong") || strings.Contains(lower, "bakso") || strings.Contains(lower, "jajan") {
-			category = "Makan & Kopi"
-			alloc = "wants"
-		} else if strings.Contains(lower, "bensin") || strings.Contains(lower, "tol") || strings.Contains(lower, "ojol") || strings.Contains(lower, "parkir") || strings.Contains(lower, "grab") || strings.Contains(lower, "gojek") {
-			category = "Transportasi"
-		} else if strings.Contains(lower, "listrik") || strings.Contains(lower, "internet") || strings.Contains(lower, "pln") || strings.Contains(lower, "wifi") || strings.Contains(lower, "pdam") {
-			category = "Tagihan Utilitas"
-		} else if strings.Contains(lower, "obat") || strings.Contains(lower, "dokter") || strings.Contains(lower, "apotek") || strings.Contains(lower, "klinik") {
-			category = "Kesehatan"
-		} else if strings.Contains(lower, "sekolah") || strings.Contains(lower, "spp") || strings.Contains(lower, "susu") || strings.Contains(lower, "popok") || strings.Contains(lower, "anak") {
-			category = "Anak & Sekolah"
-		} else if strings.Contains(lower, "bahan") {
-			category = "Bahan Baku"
-		} else if strings.Contains(lower, "nonton") || strings.Contains(lower, "bioskop") || strings.Contains(lower, "liburan") || strings.Contains(lower, "hiburan") {
-			category = "Hiburan Keluarga"
-			alloc = "wants"
+		} else {
+			category, alloc = AutoCategorizeExpense(msg, famCtx.CategoryRules)
 		}
 		book := "keluarga"
 		if strings.Contains(lower, "usaha") || strings.Contains(lower, "bahan") || strings.Contains(lower, "kue") || strings.Contains(lower, "jualan") || strings.Contains(lower, "omzet") {

@@ -301,8 +301,29 @@ export function parseVoiceTransactionLocal(text, wallets = []) {
     else if (lower.includes('jual') || lower.includes('omzet')) category = 'Penjualan';
     else if (lower.includes('dividen') || lower.includes('bunga') || lower.includes('investasi')) category = 'Hasil Investasi';
     else category = 'Pemasukan Lainnya';
-  } else if (lower.includes('kopi') || lower.includes('makan') || lower.includes('nongkrong') || lower.includes('resto') || lower.includes('bakso') || lower.includes('sarapan') || lower.includes('jajan')) {
-    category = 'Makan & Kopi';
+  } else if (
+    lower.includes('seblak') ||
+    lower.includes('kebab') ||
+    lower.includes('kopi') ||
+    lower.includes('makan') ||
+    lower.includes('minum') ||
+    lower.includes('nongkrong') ||
+    lower.includes('resto') ||
+    lower.includes('bakso') ||
+    lower.includes('sarapan') ||
+    lower.includes('jajan') ||
+    lower.includes('soto') ||
+    lower.includes('sate') ||
+    lower.includes('ayam') ||
+    lower.includes('nasi') ||
+    lower.includes('boba') ||
+    lower.includes('es teh') ||
+    lower.includes('gofood') ||
+    lower.includes('grabfood') ||
+    lower.includes('shopeefood') ||
+    /\bmie\b/.test(lower)
+  ) {
+    category = 'Makan & Minum';
     allocationGroup = 'wants';
   } else if (lower.includes('bensin') || lower.includes('tol') || lower.includes('ojol') || lower.includes('transport') || lower.includes('parkir') || lower.includes('grab') || lower.includes('gojek')) {
     category = 'Transportasi';

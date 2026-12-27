@@ -90,6 +90,7 @@ func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth
 
 	famGrp.GET("/transactions", h.ListTransactions)
 	famGrp.POST("/transactions", h.CreateTransaction)
+	famGrp.PUT("/transactions/:id", h.UpdateTransaction)
 	famGrp.POST("/transactions/sync", h.SyncTransactions)
 	famGrp.DELETE("/transactions/:id", h.DeleteTransaction)
 
@@ -172,6 +173,7 @@ func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth
 	famGrp.POST("/ai/wa-recap/confirm", h.ConfirmWARecap)
 	famGrp.POST("/ai/tx-capture/test", h.SimulateTxCapture)
 	famGrp.GET("/ai/category-rules", h.ListCategoryRules)
+	famGrp.POST("/ai/category-rules", h.UpsertCategoryRule)
 	famGrp.DELETE("/ai/category-rules/:keyword", h.DeleteCategoryRule)
 	famGrp.POST("/tools/scan-receipt", h.ScanReceipt)
 	famGrp.POST("/tools/import", h.ImportTransactions)

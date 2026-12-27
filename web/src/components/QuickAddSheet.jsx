@@ -23,6 +23,7 @@ import { Button } from './UI';
 import { api } from '../lib/api';
 import { enqueueOfflineTx, generateClientTxId } from '../lib/offlineQueue';
 import { createSpeechSession, isSpeechRecognitionSupported, parseVoiceAutoLocal } from '../lib/voiceTx';
+import { extractLearnKeywordClient, suggestCategoryFromNote } from '../lib/txCategories';
 import { todayKey } from '../lib/format';
 import { useApp } from '../app/AppContext';
 
@@ -58,14 +59,17 @@ const schema = z
 
 const PRESET_CATS = {
   expense: [
+    'Makan & Minum',
     'Belanja Bulanan',
-    'Makan & Kopi',
     'Transportasi',
     'Tagihan Utilitas',
+    'Kebutuhan Bayi',
     'Kesehatan',
     'Anak & Sekolah',
+    'Belanja Online',
     'Bahan Baku',
     'Hiburan Keluarga',
+    'Pengeluaran Lainnya',
   ],
   income: ['Gaji', 'Bonus', 'Penjualan', 'Hasil Investasi', 'Pemasukan Lainnya'],
   transfer: ['Transfer'],
@@ -156,6 +160,16 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
     enabled: Boolean(familyId) && open,
   });
 
+  const { data: categoryRules = {} } = useQuery({
+    queryKey: ['categoryRules', familyId],
+    queryFn: () => api.get(`/families/${familyId}/ai/category-rules`),
+    enabled: Boolean(familyId) && open,
+    staleTime: 60 * 1000,
+  });
+
+  const [manualCategoryPicked, setManualCategoryPicked] = useState(false);
+  const [rememberRule, setRememberRule] = useState(false);
+
   const {
     control,
     handleSubmit,
@@ -170,8 +184,8 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
       book: 'keluarga',
       walletId: '',
       toWalletId: '',
-      category: 'Belanja Bulanan',
-      allocationGroup: 'needs',
+      category: 'Makan & Minum',
+      allocationGroup: 'wants',
       amount: 0,
       note: '',
       date: todayKey(),
@@ -182,6 +196,21 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
   const currentWalletId = watch('walletId');
   const currentToWalletId = watch('toWalletId');
   const currentCategory = watch('category');
+  const currentNote = watch('note');
+
+  // Auto-categorize from learned rules & Indonesian food/drink keywords when typing note
+  useEffect(() => {
+    if (!open || manualCategoryPicked || txType === 'transfer' || !currentNote || currentNote.trim().length < 3) {
+      return;
+    }
+    const suggestion = suggestCategoryFromNote(currentNote, categoryRules, txType);
+    if (suggestion?.category && suggestion.category !== currentCategory) {
+      setValue('category', suggestion.category, { shouldValidate: true });
+      if (suggestion.allocationGroup) {
+        setValue('allocationGroup', suggestion.allocationGroup);
+      }
+    }
+  }, [open, manualCategoryPicked, txType, currentNote, categoryRules, currentCategory, setValue]);
 
   const stopSpeech = useCallback(() => {
     speechRef.current?.abort();
@@ -415,6 +444,8 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
       setAiResult(null);
       setDestMode('transaction');
       setAlsoRecordFinance(false);
+      setManualCategoryPicked(false);
+      setRememberRule(false);
       return;
     }
     if (autoVoice && !autoVoiceStartedRef.current) {
@@ -504,6 +535,7 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
       amount: Math.trunc(Number(vals.amount) || 0),
       note: (vals.note || '').trim(),
       date: vals.date || todayKey(),
+      rawText: voiceApplied || '',
       clientTxId: generateClientTxId(),
     };
 
@@ -518,9 +550,20 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
 
     try {
       await api.post(`/families/${familyId}/transactions`, payload);
+      const learnKw = extractLearnKeywordClient(payload.note);
+      if (rememberRule && vals.type !== 'transfer' && learnKw.length >= 2) {
+        api
+          .post(`/families/${familyId}/ai/category-rules`, {
+            keyword: learnKw,
+            category: vals.category,
+          })
+          .then(() => queryClient.invalidateQueries({ queryKey: ['categoryRules', familyId] }))
+          .catch(() => {});
+      }
       toast('Transaksi berhasil dicatat dan tersinkron!', 'success');
       queryClient.invalidateQueries({ queryKey: ['dashboard', familyId] });
       queryClient.invalidateQueries({ queryKey: ['transactions', familyId] });
+      queryClient.invalidateQueries({ queryKey: ['transactionsPage', familyId] });
       queryClient.invalidateQueries({ queryKey: ['wallets', familyId] });
       queryClient.invalidateQueries({ queryKey: ['reports', familyId] });
       reset({ ...vals, amount: 0, note: '', date: todayKey() });
@@ -649,11 +692,11 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
           type="button"
           onClick={() => {
             onClose();
-            navigate('/praktis?tab=ai');
+            navigate('/praktis?tab=ai&mode=wa');
           }}
           className="flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl bg-teal-soft dark:bg-teal-deep/40 text-teal-deep dark:text-teal-100 text-[11px] font-semibold min-h-[44px]"
         >
-          <Sparkles className="w-4 h-4 shrink-0" /> <span className="truncate">Chat AI</span>
+          <Sparkles className="w-4 h-4 shrink-0" /> <span className="truncate">Rekap WA</span>
         </button>
         <button
           type="button"
@@ -933,7 +976,13 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
                   <Select
                     label="Kategori"
                     value={field.value ?? ''}
-                    onChange={field.onChange}
+                    onChange={(e) => {
+                      field.onChange(e);
+                      setManualCategoryPicked(true);
+                      if (txType !== 'transfer' && extractLearnKeywordClient(currentNote).length >= 2) {
+                        setRememberRule(true);
+                      }
+                    }}
                     onBlur={field.onBlur}
                     error={errors.category?.message}
                     options={categoryOptions}
@@ -980,7 +1029,7 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
                 render={({ field }) => (
                   <Input
                     label="Catatan"
-                    placeholder="Contoh: belanja sayur"
+                    placeholder="Mis. seblak, kopi..."
                     value={field.value ?? ''}
                     onChange={field.onChange}
                     onBlur={field.onBlur}
@@ -988,6 +1037,21 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
                 )}
               />
             </div>
+
+            {manualCategoryPicked && txType !== 'transfer' && extractLearnKeywordClient(currentNote).length >= 2 && (
+              <label className="flex items-center gap-2 rounded-xl bg-teal-soft/50 dark:bg-teal-deep/25 border border-teal-deep/15 px-3 py-2 text-[11px] font-semibold text-slate-800 dark:text-slate-100 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={rememberRule}
+                  onChange={(e) => setRememberRule(e.target.checked)}
+                  className="w-4 h-4 accent-teal-700"
+                />
+                <span>
+                  Ingat <strong>{currentCategory}</strong> untuk{' '}
+                  <strong className="font-mono">&ldquo;{extractLearnKeywordClient(currentNote)}&rdquo;</strong>
+                </span>
+              </label>
+            )}
 
             <Button
               type="submit"

@@ -48,6 +48,23 @@ func (h *APIHandler) ListCategoryRules(c *gin.Context) {
 	OK(c, rules)
 }
 
+func (h *APIHandler) UpsertCategoryRule(c *gin.Context) {
+	var req struct {
+		Keyword  string `json:"keyword"`
+		Category string `json:"category"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		Fail(c, http.StatusBadRequest, "INVALID_INPUT", "Data aturan kategori tidak valid")
+		return
+	}
+	rules, err := h.tools.UpsertCategoryRule(c.Request.Context(), c.Param("familyId"), req.Keyword, req.Category)
+	if err != nil {
+		Fail(c, http.StatusBadRequest, "RULE_FAILED", err.Error())
+		return
+	}
+	OK(c, rules)
+}
+
 func (h *APIHandler) DeleteCategoryRule(c *gin.Context) {
 	rules, err := h.tools.DeleteCategoryRule(c.Request.Context(), c.Param("familyId"), c.Param("keyword"))
 	if err != nil {

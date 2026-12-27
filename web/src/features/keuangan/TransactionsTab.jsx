@@ -1,180 +1,479 @@
-import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Mic, Plus, Search, Trash2, WifiOff } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  ArrowLeftRight,
+  Loader2,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  WifiOff,
+  X,
+} from 'lucide-react';
 import { useApp } from '../../app/AppContext';
 import { api } from '../../lib/api';
-import { formatDate, formatRupiah } from '../../lib/format';
 import { getOfflineQueue } from '../../lib/offlineQueue';
-import { Badge, Button, Card, EmptyState, ErrorState, Skeleton } from '../../components/UI';
+import { currentMonthInTz } from '../../lib/txCategories';
+import { Button, EmptyState, ErrorState, Skeleton } from '../../components/UI';
+import { MonthSummary } from './components/MonthSummary';
+import { FilterSheet } from './components/FilterSheet';
+import { TransactionGroup } from './components/TransactionGroup';
+import { TransactionDetailSheet } from './components/TransactionDetailSheet';
 
-export function TransactionsTab() {
-  const { familyId, toast, confirm, offlineCount, openQuickAdd } = useApp();
+const EMPTY_FILTERS = {
+  type: 'all',
+  book: 'all',
+  category: '',
+  walletId: '',
+  createdBy: '',
+};
+
+const TYPE_LABELS = {
+  expense: 'Keluar',
+  income: 'Masuk',
+  transfer: 'Transfer',
+};
+
+const BOOK_LABELS = {
+  keluarga: 'Buku Keluarga',
+  usaha: 'Buku Usaha',
+};
+
+export function TransactionsTab({ compactHeader = false }) {
+  const { familyId, family, toast, offlineCount, openQuickAdd } = useApp();
   const queryClient = useQueryClient();
-  const [book, setBook] = useState('all');
-  const [type, setType] = useState('all');
-  const [q, setQ] = useState('');
 
-  const { data: txs = [], isLoading, isError, error, refetch } = useQuery({
-    queryKey: ['transactions', familyId, book, type, q],
-    queryFn: () =>
-      api.get(`/families/${familyId}/transactions?book=${book}&type=${type}&q=${encodeURIComponent(q)}`),
+  const familyTz = family?.timezone || 'Asia/Jakarta';
+  const [month, setMonth] = useState(() => currentMonthInTz(familyTz));
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [searchRaw, setSearchRaw] = useState('');
+  const [searchDebounced, setSearchDebounced] = useState('');
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [selectedTx, setSelectedTx] = useState(null);
+  const [undoSnack, setUndoSnack] = useState(null); // { id, label }
+  const undoTimerRef = useRef(null);
+  const sentinelRef = useRef(null);
+
+  useEffect(() => {
+    const t = setTimeout(() => setSearchDebounced(searchRaw.trim()), 250);
+    return () => clearTimeout(t);
+  }, [searchRaw]);
+
+  useEffect(() => () => clearTimeout(undoTimerRef.current), []);
+
+  const { data: wallets = [] } = useQuery({
+    queryKey: ['wallets', familyId],
+    queryFn: () => api.get(`/families/${familyId}/wallets`),
     enabled: Boolean(familyId),
   });
 
-  const offlineQueue = offlineCount > 0 ? getOfflineQueue() : [];
+  const { data: familyInfo } = useQuery({
+    queryKey: ['familyMeta', familyId],
+    queryFn: () => api.get(`/families/${familyId}`),
+    enabled: Boolean(familyId),
+    staleTime: 60 * 1000,
+  });
 
-  const handleDelete = async (id) => {
-    const ok = await confirm({
-      title: 'Hapus Transaksi?',
-      message: 'Transaksi akan dipindahkan ke Sampah dan saldo wallet akan disesuaikan kembali.',
-    });
-    if (!ok) return;
+  const members = Array.isArray(familyInfo?.members) ? familyInfo.members : [];
+
+  const {
+    data,
+    isLoading,
+    isError,
+    error,
+    refetch,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useInfiniteQuery({
+    queryKey: ['transactionsPage', familyId, month, filters, searchDebounced],
+    initialPageParam: '',
+    queryFn: ({ pageParam }) => {
+      const sp = new URLSearchParams({
+        paginated: 'true',
+        month,
+        limit: '25',
+      });
+      if (filters.book && filters.book !== 'all') sp.set('book', filters.book);
+      if (filters.type && filters.type !== 'all') sp.set('type', filters.type);
+      if (filters.category) sp.set('category', filters.category);
+      if (filters.walletId) sp.set('walletId', filters.walletId);
+      if (filters.createdBy) sp.set('createdBy', filters.createdBy);
+      if (searchDebounced) sp.set('q', searchDebounced);
+      if (pageParam) sp.set('cursor', pageParam);
+      return api.get(`/families/${familyId}/transactions?${sp.toString()}`);
+    },
+    getNextPageParam: (lastPage) => (lastPage?.hasMore ? lastPage.nextCursor : undefined),
+    enabled: Boolean(familyId),
+  });
+
+  // Infinite scroll sentinel via IntersectionObserver
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || !hasNextPage || isFetchingNextPage) return undefined;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          fetchNextPage();
+        }
+      },
+      { rootMargin: '240px 0px' }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+
+  const firstPage = data?.pages?.[0];
+  const summary = firstPage?.summary || { totalIncome: 0, totalExpense: 0, netCashflow: 0, transferTotal: 0, transferCount: 0 };
+  const dailyTotals = firstPage?.dailyTotals || {};
+  const availableCategories = Array.isArray(firstPage?.availableCategories) ? firstPage.availableCategories : [];
+  const totalCount = firstPage?.totalCount ?? 0;
+  const activeTimezone = firstPage?.timezone || familyTz;
+
+  const loadedTxs = useMemo(() => {
+    const list = [];
+    const seen = new Set();
+    for (const page of data?.pages || []) {
+      for (const tx of page?.items || []) {
+        if (!seen.has(tx.id)) {
+          seen.add(tx.id);
+          list.push(tx);
+        }
+      }
+    }
+    return list;
+  }, [data]);
+
+  const offlineItems = useMemo(() => {
+    if (offlineCount <= 0) return [];
+    const wMap = new Map(wallets.map((w) => [w.id, w.name]));
+    return getOfflineQueue()
+      .filter((it) => !month || (it.date || '').startsWith(month))
+      .map((it) => ({
+        ...it,
+        id: it.clientTxId,
+        _offline: true,
+        amountIdr: it.amount,
+        walletName: wMap.get(it.walletId) || 'Wallet',
+        toWalletName: it.toWalletId ? wMap.get(it.toWalletId) || 'Tujuan' : '',
+        createdByName: 'Offline',
+      }));
+  }, [offlineCount, wallets, month]);
+
+  const grouped = useMemo(() => {
+    const map = new Map();
+    const push = (tx) => {
+      const d = (tx.date || '').slice(0, 10) || 'Tanpa Tanggal';
+      if (!map.has(d)) map.set(d, []);
+      map.get(d).push(tx);
+    };
+    offlineItems.forEach(push);
+    loadedTxs.forEach(push);
+    return Array.from(map.entries()).sort((a, b) => (a[0] < b[0] ? 1 : -1));
+  }, [offlineItems, loadedTxs]);
+
+  const activeChips = useMemo(() => {
+    const chips = [];
+    if (filters.type !== 'all') {
+      chips.push({ key: 'type', label: TYPE_LABELS[filters.type] || filters.type });
+    }
+    if (filters.book !== 'all') {
+      chips.push({ key: 'book', label: BOOK_LABELS[filters.book] || filters.book });
+    }
+    if (filters.category) {
+      chips.push({ key: 'category', label: filters.category });
+    }
+    if (filters.walletId) {
+      const w = wallets.find((it) => it.id === filters.walletId);
+      chips.push({ key: 'walletId', label: w?.name || 'Wallet' });
+    }
+    if (filters.createdBy) {
+      const m = members.find((it) => it.uid === filters.createdBy);
+      chips.push({ key: 'createdBy', label: m?.displayName || 'Pencatat' });
+    }
+    return chips;
+  }, [filters, wallets, members]);
+
+  const removeChip = (key) => {
+    setFilters((prev) => ({
+      ...prev,
+      [key]: key === 'type' || key === 'book' ? 'all' : '',
+    }));
+  };
+
+  const resetAllFilters = () => {
+    setFilters(EMPTY_FILTERS);
+    setSearchRaw('');
+    setSearchDebounced('');
+  };
+
+  const invalidateFinance = () => {
+    queryClient.invalidateQueries({ queryKey: ['transactionsPage', familyId] });
+    queryClient.invalidateQueries({ queryKey: ['transactions', familyId] });
+    queryClient.invalidateQueries({ queryKey: ['wallets', familyId] });
+    queryClient.invalidateQueries({ queryKey: ['dashboard', familyId] });
+    queryClient.invalidateQueries({ queryKey: ['reports', familyId] });
+  };
+
+  const handleSoftDelete = async (tx) => {
+    if (!tx?.id || tx._offline) return;
     try {
-      await api.del(`/families/${familyId}/transactions/${id}`);
-      toast('Transaksi dipindahkan ke sampah & saldo dikembalikan.', 'info');
-      queryClient.invalidateQueries({ queryKey: ['transactions', familyId] });
-      queryClient.invalidateQueries({ queryKey: ['wallets', familyId] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard', familyId] });
-      queryClient.invalidateQueries({ queryKey: ['reports', familyId] });
+      await api.del(`/families/${familyId}/transactions/${tx.id}`);
+      invalidateFinance();
+
+      clearTimeout(undoTimerRef.current);
+      const label = (tx.note || '').trim() || tx.category || 'Transaksi';
+      setUndoSnack({ id: tx.id, label });
+      undoTimerRef.current = setTimeout(() => {
+        setUndoSnack(null);
+      }, 6500);
     } catch (err) {
       toast(err.message, 'error');
     }
   };
 
-  return (
-    <div className="space-y-3">
-      {/* Quick Add Actions */}
-      <div className="grid grid-cols-2 gap-2">
-        <Button onClick={() => openQuickAdd({ voice: false })} className="text-xs">
-          <Plus className="w-4 h-4" /> Catat Cepat
-        </Button>
-        <Button variant="soft" onClick={() => openQuickAdd({ voice: true })} className="text-xs">
-          <Mic className="w-4 h-4" /> Catat Suara
-        </Button>
-      </div>
+  const handleUndoDelete = async () => {
+    if (!undoSnack?.id) return;
+    const id = undoSnack.id;
+    clearTimeout(undoTimerRef.current);
+    setUndoSnack(null);
+    try {
+      await api.post(`/families/${familyId}/trash/restore`, {
+        collection: 'transactions',
+        id,
+      });
+      invalidateFinance();
+      toast('Transaksi berhasil dipulihkan!', 'success');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  };
 
-      {/* Book Switcher */}
-      <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-white dark:bg-dark-card border border-slate-200/70 dark:border-dark-border">
-        {[
-          { id: 'all', label: 'Semua Buku' },
-          { id: 'keluarga', label: 'Keluarga' },
-          { id: 'usaha', label: 'Usaha' },
-        ].map((b) => (
+  const hasFilterOrSearch = activeChips.length > 0 || Boolean(searchDebounced);
+
+  return (
+    <div className="space-y-3.5 pb-[calc(6.5rem+env(safe-area-inset-bottom))]">
+      {/* 3. Month Selector & Summary Card */}
+      <MonthSummary
+        month={month}
+        timezone={activeTimezone}
+        summary={summary}
+        isLoading={isLoading}
+        onChangeMonth={setMonth}
+      />
+
+      {/* 4. Search, Filter Button & Active Filter Chips */}
+      <div className="space-y-2">
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1 min-w-0">
+            <Search
+              className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={searchRaw}
+              onChange={(e) => setSearchRaw(e.target.value)}
+              placeholder="Cari catatan, kategori, wallet..."
+              aria-label="Cari transaksi"
+              className="w-full min-h-[44px] pl-10 pr-9 rounded-xl bg-white dark:bg-dark-card border border-slate-200/70 dark:border-dark-border text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-teal-deep/40"
+            />
+            {searchRaw && (
+              <button
+                type="button"
+                onClick={() => setSearchRaw('')}
+                aria-label="Bersihkan pencarian"
+                className="absolute right-1 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
           <button
-            key={b.id}
-            onClick={() => setBook(b.id)}
-            className={`min-h-[38px] rounded-lg text-xs font-bold ${
-              book === b.id ? 'bg-teal-deep text-white' : 'text-slate-600 dark:text-slate-300'
+            type="button"
+            onClick={() => setFilterOpen(true)}
+            aria-label={`Buka filter${activeChips.length ? ` (${activeChips.length} aktif)` : ''}`}
+            className={`relative shrink-0 min-h-[44px] px-3.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 ${
+              activeChips.length > 0
+                ? 'bg-teal-deep text-white border-teal-deep shadow-sm'
+                : 'bg-white dark:bg-dark-card text-slate-700 dark:text-slate-200 border-slate-200/70 dark:border-dark-border hover:border-teal-deep/40'
             }`}
           >
-            {b.label}
+            <SlidersHorizontal className="w-4 h-4 shrink-0" />
+            <span>Filter</span>
+            {activeChips.length > 0 && (
+              <span className="ml-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-coral text-white text-[10px] font-extrabold flex items-center justify-center tabular-nums">
+                {activeChips.length}
+              </span>
+            )}
           </button>
-        ))}
-      </div>
-
-      {/* Filter & Search */}
-      <div className="flex gap-2">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="search"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Cari kategori, catatan..."
-            className="w-full min-h-[44px] pl-9 pr-3 rounded-xl bg-white dark:bg-dark-card border border-slate-200/70 dark:border-dark-border text-xs focus:outline-none focus:ring-2 focus:ring-teal-deep/40"
-          />
         </div>
-        <select
-          value={type}
-          onChange={(e) => setType(e.target.value)}
-          className="min-h-[44px] px-3 rounded-xl bg-white dark:bg-dark-card border border-slate-200/70 dark:border-dark-border text-xs font-semibold"
-        >
-          <option value="all">Semua Tipe</option>
-          <option value="income">Masuk</option>
-          <option value="expense">Keluar</option>
-          <option value="transfer">Transfer</option>
-        </select>
+
+        {/* Active Filter Chips */}
+        {activeChips.length > 0 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            {activeChips.map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                onClick={() => removeChip(chip.key)}
+                aria-label={`Hapus filter ${chip.label}`}
+                className="whitespace-nowrap shrink-0 min-h-[34px] px-2.5 rounded-full bg-teal-soft dark:bg-teal-deep/45 text-teal-deep dark:text-teal-100 text-[11px] font-bold flex items-center gap-1 border border-teal-deep/15"
+              >
+                <span>{chip.label}</span>
+                <X className="w-3 h-3" />
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              className="whitespace-nowrap shrink-0 min-h-[34px] px-2.5 rounded-full text-coral-dark dark:text-coral text-[11px] font-bold hover:underline"
+            >
+              Reset semua
+            </button>
+          </div>
+        )}
       </div>
 
-      {offlineQueue.length > 0 && (
-        <Card className="p-3 bg-amber-50/80 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 space-y-1.5">
-          <p className="text-xs font-bold text-amber-800 dark:text-amber-200 flex items-center gap-1.5">
-            <WifiOff className="w-4 h-4" /> Antrean Offline ({offlineQueue.length})
-          </p>
-          {offlineQueue.map((item) => (
-            <div key={item.clientTxId} className="text-[11px] flex justify-between text-amber-900 dark:text-amber-100">
-              <span>{item.category} • {item.note || 'Tanpa catatan'}</span>
-              <span className="font-bold">{formatRupiah(item.amount)}</span>
-            </div>
-          ))}
-        </Card>
+      {/* Offline Queue Banner */}
+      {offlineItems.length > 0 && (
+        <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 px-3 py-2 flex items-center gap-2 text-xs text-amber-900 dark:text-amber-200">
+          <WifiOff className="w-4 h-4 shrink-0" />
+          <span className="font-semibold">
+            {offlineItems.length} transaksi offline belum tersinkron — tampil sementara di daftar.
+          </span>
+        </div>
       )}
 
+      {/* Result Count Hint */}
+      {!isLoading && !isError && totalCount > 0 && (
+        <div className="flex items-center justify-between px-1 text-[11px] text-slate-500 dark:text-slate-400">
+          <span>
+            Menampilkan <strong className="text-slate-700 dark:text-slate-200 tabular-nums">{loadedTxs.length}</strong> dari{' '}
+            <strong className="text-slate-700 dark:text-slate-200 tabular-nums">{totalCount}</strong> transaksi
+          </span>
+          <span className="hidden sm:inline">Geser kiri untuk hapus</span>
+        </div>
+      )}
+
+      {/* 5. Date-Grouped List with Sticky Daily Totals */}
       {isLoading ? (
-        <div className="space-y-2">
-          <Skeleton className="h-16" />
-          <Skeleton className="h-16" />
-          <Skeleton className="h-16" />
+        <div className="space-y-3">
+          <div className="space-y-1.5">
+            <Skeleton className="h-9 rounded-xl" />
+            <Skeleton className="h-[68px]" />
+            <Skeleton className="h-[68px]" />
+          </div>
+          <div className="space-y-1.5">
+            <Skeleton className="h-9 rounded-xl" />
+            <Skeleton className="h-[68px]" />
+          </div>
         </div>
       ) : isError ? (
         <ErrorState message={error?.message} onRetry={refetch} />
-      ) : txs.length === 0 ? (
+      ) : grouped.length === 0 ? (
         <EmptyState
           icon={ArrowLeftRight}
-          title="Belum ada transaksi"
-          description="Catat pemasukan, pengeluaran, atau transfer antar-wallet."
-          action={<Button onClick={() => openQuickAdd({ voice: false })}>Catat Sekarang</Button>}
+          title={hasFilterOrSearch ? 'Tidak ada transaksi yang cocok' : 'Belum ada transaksi bulan ini'}
+          description={
+            hasFilterOrSearch
+              ? 'Coba ubah kata kunci pencarian atau reset filter yang aktif.'
+              : 'Ketuk tombol + di kanan bawah untuk mencatat pemasukan, pengeluaran, atau transfer.'
+          }
+          action={
+            hasFilterOrSearch ? (
+              <Button variant="soft" onClick={resetAllFilters}>
+                <RotateCcw className="w-4 h-4" /> Reset Filter
+              </Button>
+            ) : (
+              <Button onClick={() => openQuickAdd({ voice: false })}>
+                Catat Transaksi
+              </Button>
+            )
+          }
         />
       ) : (
-        <Card className="divide-y divide-slate-100 dark:divide-dark-border overflow-hidden">
-          {txs.map((tx) => {
-            const isInc = tx.type === 'income';
-            const isTrf = tx.type === 'transfer';
-            return (
-              <div key={tx.id} className="p-3.5 flex items-center gap-3">
-                <span
-                  className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                    isInc
-                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
-                      : isTrf
-                        ? 'bg-teal-soft text-teal-deep dark:bg-teal-deep/40 dark:text-teal-200'
-                        : 'bg-coral-soft text-coral-dark dark:bg-coral/20 dark:text-coral'
-                  }`}
-                >
-                  {isInc ? <ArrowDownLeft className="w-4 h-4" /> : isTrf ? <ArrowLeftRight className="w-4 h-4" /> : <ArrowUpRight className="w-4 h-4" />}
-                </span>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">{tx.category}</p>
-                    <Badge tone={tx.book === 'usaha' ? 'amber' : 'slate'}>{tx.book}</Badge>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                    {formatDate(tx.date)} • {isTrf ? `${tx.walletName} → ${tx.toWalletName}` : tx.walletName} • {tx.createdByName}
-                  </p>
-                  {tx.note && <p className="text-[11px] text-slate-400 dark:text-slate-500 truncate">{tx.note}</p>}
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <span
-                    className={`text-xs font-extrabold whitespace-nowrap ${
-                      isInc ? 'text-emerald-700 dark:text-emerald-300' : isTrf ? 'text-teal-deep dark:text-teal-300' : 'text-slate-800 dark:text-slate-100'
-                    }`}
-                  >
-                    {isInc ? '+' : isTrf ? '' : '-'}
-                    {formatRupiah(tx.amountIdr)}
-                  </span>
-                  <button
-                    onClick={() => handleDelete(tx.id)}
-                    aria-label="Hapus transaksi"
-                    className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+        <div className="space-y-3.5">
+          {grouped.map(([date, items]) => (
+            <TransactionGroup
+              key={date}
+              date={date}
+              items={items}
+              dailyTotal={dailyTotals[date]}
+              timezone={activeTimezone}
+              showBookBadge={filters.book === 'all'}
+              stickyTopClass={compactHeader ? 'top-[104px]' : 'top-[116px]'}
+              onSelect={setSelectedTx}
+              onDelete={handleSoftDelete}
+            />
+          ))}
+
+          {/* Infinite Scroll Sentinel */}
+          <div ref={sentinelRef} className="pt-1 flex justify-center">
+            {isFetchingNextPage ? (
+              <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white dark:bg-dark-card border border-slate-200/70 dark:border-dark-border text-xs font-semibold text-teal-deep dark:text-teal-200 shadow-soft">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Memuat transaksi berikutnya...
               </div>
-            );
-          })}
-        </Card>
+            ) : hasNextPage ? (
+              <Button variant="soft" onClick={() => fetchNextPage()} className="text-xs">
+                Muat lebih banyak
+              </Button>
+            ) : (
+              <p className="text-[11px] text-slate-400 dark:text-slate-500 py-2">
+                Semua transaksi bulan ini sudah ditampilkan.
+              </p>
+            )}
+          </div>
+        </div>
       )}
+
+      {/* Filter Bottom Sheet */}
+      <FilterSheet
+        open={filterOpen}
+        onClose={() => setFilterOpen(false)}
+        filters={filters}
+        onApply={setFilters}
+        categories={availableCategories}
+        wallets={wallets}
+        members={members}
+      />
+
+      {/* Transaction Detail & Edit Sheet */}
+      <TransactionDetailSheet
+        tx={selectedTx}
+        wallets={wallets}
+        onClose={() => setSelectedTx(null)}
+        onDelete={handleSoftDelete}
+      />
+
+      {/* Undo Delete Snackbar */}
+      <AnimatePresence>
+        {undoSnack && (
+          <motion.div
+            key={undoSnack.id}
+            initial={{ opacity: 0, y: 18, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 14, scale: 0.95 }}
+            transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+            role="status"
+            aria-live="polite"
+            className="fixed left-3.5 right-20 sm:left-1/2 sm:-translate-x-1/2 sm:right-auto sm:min-w-[320px] bottom-[calc(4.9rem+env(safe-area-inset-bottom))] z-50 rounded-2xl bg-slate-900 dark:bg-slate-800 text-white shadow-2xl px-4 py-3 flex items-center justify-between gap-3 border border-white/10"
+          >
+            <p className="text-xs font-semibold truncate">
+              <span className="font-bold">{undoSnack.label}</span> dihapus.
+            </p>
+            <button
+              type="button"
+              onClick={handleUndoDelete}
+              className="shrink-0 min-h-[34px] px-3 rounded-xl bg-coral hover:bg-coral-dark text-white text-xs font-extrabold flex items-center gap-1 active:scale-95 transition-transform"
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Urungkan
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

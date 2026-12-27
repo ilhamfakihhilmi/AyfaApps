@@ -1180,6 +1180,34 @@ func (s *ToolsService) ListCategoryRules(ctx context.Context, familyID string) (
 	return out, nil
 }
 
+func (s *ToolsService) UpsertCategoryRule(ctx context.Context, familyID, keyword, category string) (map[string]string, error) {
+	kw := normalizeKeyword(keyword)
+	cat := strings.TrimSpace(category)
+	if len(kw) < 2 {
+		return nil, errors.New("kata kunci minimal 2 karakter")
+	}
+	if cat == "" {
+		return nil, errors.New("kategori wajib diisi")
+	}
+	fam, err := s.store.GetFamily(ctx, familyID)
+	if err != nil {
+		return nil, err
+	}
+	if fam.CategoryRules == nil {
+		fam.CategoryRules = make(map[string]string)
+	}
+	if len(fam.CategoryRules) >= 200 {
+		if _, exists := fam.CategoryRules[kw]; !exists {
+			return nil, errors.New("batas maksimum aturan kategori tercapai")
+		}
+	}
+	fam.CategoryRules[kw] = cat
+	if err := s.store.UpdateFamily(ctx, fam); err != nil {
+		return nil, err
+	}
+	return s.ListCategoryRules(ctx, familyID)
+}
+
 func (s *ToolsService) DeleteCategoryRule(ctx context.Context, familyID, keyword string) (map[string]string, error) {
 	fam, err := s.store.GetFamily(ctx, familyID)
 	if err != nil {
