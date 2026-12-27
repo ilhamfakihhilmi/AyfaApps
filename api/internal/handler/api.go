@@ -60,6 +60,17 @@ func isDemoUser(u domain.User) bool {
 	return u.FamilyID == "fam-ayfa-demo" || u.UID == "uid-fakih" || u.UID == "uid-intan"
 }
 
+func (h *APIHandler) storageType() string {
+	switch h.store.(type) {
+	case *repository.PostgresStore:
+		return "postgres"
+	case *repository.FirestoreStore:
+		return "firestore"
+	default:
+		return "memory"
+	}
+}
+
 func (h *APIHandler) Health(c *gin.Context) {
 	hasRegistered := false
 	if h.appMode == "dev" {
@@ -76,6 +87,7 @@ func (h *APIHandler) Health(c *gin.Context) {
 		"status":             "ok",
 		"app":                "AyFa",
 		"mode":               h.appMode,
+		"storage":            h.storageType(),
 		"version":            "1.0.0",
 		"aiVisionEnabled":    h.tools.HasVisionAI(),
 		"geminiModel":        h.tools.GeminiModel(),
@@ -233,9 +245,10 @@ func (h *APIHandler) Me(c *gin.Context) {
 		}
 	}
 	OK(c, gin.H{
-		"user":   u,
-		"family": fam,
-		"mode":   h.appMode,
+		"user":    u,
+		"family":  fam,
+		"mode":    h.appMode,
+		"storage": h.storageType(),
 	})
 }
 

@@ -22,6 +22,7 @@ export function AppProvider({ children }) {
   }, [user]);
   const [family, setFamily] = useState(null);
   const [mode, setMode] = useState('dev');
+  const [storage, setStorage] = useState('memory');
   const [aiVisionEnabled, setAiVisionEnabled] = useState(false);
   const [geminiModel, setGeminiModel] = useState('gemini-2.5-flash');
   const [webPushEnabled, setWebPushEnabled] = useState(false);
@@ -166,6 +167,7 @@ export function AppProvider({ children }) {
       setUser(data.user);
       setFamily(data.family || null);
       if (data.mode) setMode(data.mode);
+      if (data.storage) setStorage(data.storage);
       if (
         data.user &&
         data.user.familyId !== 'fam-ayfa-demo' &&
@@ -200,6 +202,7 @@ export function AppProvider({ children }) {
       try {
         const health = await api.get('/health');
         if (!cancelled && health?.mode) setMode(health.mode);
+        if (!cancelled && health?.storage) setStorage(health.storage);
         if (!cancelled && typeof health?.aiVisionEnabled === 'boolean') {
           setAiVisionEnabled(health.aiVisionEnabled);
         }
@@ -324,6 +327,7 @@ export function AppProvider({ children }) {
     onPartnerEvent,
     onSettingsEvent,
     mode,
+    storage,
   });
 
   const loginDev = useCallback(
@@ -399,6 +403,7 @@ export function AppProvider({ children }) {
     family,
     familyId: family?.id || '',
     mode,
+    storage,
     aiVisionEnabled,
     geminiModel,
     webPushEnabled,

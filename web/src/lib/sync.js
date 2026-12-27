@@ -4,7 +4,7 @@ import { collection, doc, limit, onSnapshot, orderBy, query } from 'firebase/fir
 import { db, isFirebaseConfigured } from './firebase';
 import { getApiBase } from './api';
 
-export function useFamilyRealtimeSync({ familyId, authToken, currentUid, onPartnerEvent, onSettingsEvent, mode }) {
+export function useFamilyRealtimeSync({ familyId, authToken, currentUid, onPartnerEvent, onSettingsEvent, mode, storage }) {
   const queryClient = useQueryClient();
 
   useEffect(() => {
@@ -50,8 +50,8 @@ export function useFamilyRealtimeSync({ familyId, authToken, currentUid, onPartn
       queryClient.invalidateQueries({ queryKey: ['trash', familyId] });
     };
 
-    // Firebase minimal 1-doc listeners (keeps Firestore Spark free-tier reads low)
-    if (mode === 'firebase' && isFirebaseConfigured && db) {
+    // Firebase minimal 1-doc listeners (only when backend storage is Firestore)
+    if (mode === 'firebase' && storage === 'firestore' && isFirebaseConfigured && db) {
       const unsubs = [];
 
       let txReady = false;
@@ -110,6 +110,11 @@ export function useFamilyRealtimeSync({ familyId, authToken, currentUid, onPartn
       return () => unsubs.forEach((fn) => fn());
     }
 
+    // Postgres mode uses REST polling via React Query (never touch Firestore SDK)
+    if (mode === 'firebase') {
+      return undefined;
+    }
+
     // Local Dev Mode SSE stream (instant cross-tab partner sync)
     if (!authToken) return undefined;
     const url = `${getApiBase()}/families/${familyId}/stream?token=${encodeURIComponent(authToken)}`;
@@ -133,5 +138,5 @@ export function useFamilyRealtimeSync({ familyId, authToken, currentUid, onPartn
     return () => {
       es.close();
     };
-  }, [familyId, authToken, currentUid, mode, queryClient, onPartnerEvent, onSettingsEvent]);
+  }, [familyId, authToken, currentUid, mode, storage, queryClient, onPartnerEvent, onSettingsEvent]);
 }

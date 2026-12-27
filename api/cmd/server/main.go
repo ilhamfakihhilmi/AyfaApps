@@ -66,19 +66,30 @@ func main() {
 		if err != nil {
 			log.Fatalf("Gagal inisialisasi Firebase Auth: %v", err)
 		}
-		fsClient, err := app.Firestore(ctx)
-		if err != nil {
-			log.Fatalf("Gagal inisialisasi Firestore: %v", err)
-		}
-		defer func() { _ = fsClient.Close() }()
 		if fbMsg, msgErr := app.Messaging(ctx); msgErr == nil {
 			pusher = service.NewFirebaseFCMPusher(fbMsg)
 		} else {
 			log.Printf("Peringatan: FCM Messaging tidak aktif: %v", msgErr)
 		}
-		store = repository.NewFirestoreStore(fsClient)
-		gin.SetMode(gin.ReleaseMode)
-		log.Println("AyFa API berjalan dalam mode FIREBASE")
+		if cfg.DatabaseURL != "" {
+			pgStore, pgErr := repository.NewPostgresStore(ctx, cfg.DatabaseURL)
+			if pgErr != nil {
+				log.Fatalf("Gagal inisialisasi Neon Postgres: %v", pgErr)
+			}
+			defer pgStore.Close()
+			store = pgStore
+			gin.SetMode(gin.ReleaseMode)
+			log.Println("AyFa API berjalan dalam mode FIREBASE AUTH + NEON POSTGRES")
+		} else {
+			fsClient, fsErr := app.Firestore(ctx)
+			if fsErr != nil {
+				log.Fatalf("Gagal inisialisasi Firestore: %v", fsErr)
+			}
+			defer func() { _ = fsClient.Close() }()
+			store = repository.NewFirestoreStore(fsClient)
+			gin.SetMode(gin.ReleaseMode)
+			log.Println("AyFa API berjalan dalam mode FIREBASE")
+		}
 	} else {
 		store = repository.NewMemoryStore(cfg.DataFile, true)
 		log.Printf("AyFa API berjalan dalam mode DEV LOKAL (data: %s)", cfg.DataFile)

@@ -37,7 +37,7 @@ export function AppShell() {
   const {
     user,
     family,
-    mode,
+    storage,
     vapidPublicKey,
     theme,
     toggleTheme,
@@ -110,7 +110,7 @@ export function AppShell() {
     queryFn: () => api.get('/notifications?limit=40'),
     enabled: Boolean(user && family?.id),
     staleTime: 60 * 1000,
-    refetchInterval: mode === 'firebase' ? false : 60000,
+    refetchInterval: storage === 'firestore' ? false : 60000,
   });
   const allNotifs = Array.isArray(notifData?.items) ? notifData.items : [];
   const unreadNotifCount = notifData?.unreadCount ?? allNotifs.filter((n) => n.status === 'unread').length;

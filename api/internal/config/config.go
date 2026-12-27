@@ -21,6 +21,7 @@ type Config struct {
 	SchedulerEnqueueURL     string
 	FirebaseProjectID       string
 	FirebaseCredentialsJSON string
+	DatabaseURL             string
 	GeminiAPIKey            string
 	GeminiModel             string
 	VAPIDPublicKey          string
@@ -75,6 +76,7 @@ func Load() (*Config, error) {
 		SchedulerEnqueueURL:     strings.TrimSpace(os.Getenv("SCHEDULER_ENQUEUE_URL")),
 		FirebaseProjectID:       strings.TrimSpace(os.Getenv("FIREBASE_PROJECT_ID")),
 		FirebaseCredentialsJSON: strings.TrimSpace(os.Getenv("FIREBASE_CREDENTIALS_JSON")),
+		DatabaseURL:             firstNonEmptyEnv("DATABASE_URL", "POSTGRES_URL"),
 		GeminiAPIKey:            strings.TrimSpace(os.Getenv("GEMINI_API_KEY")),
 		GeminiModel:             getEnv("GEMINI_MODEL", "gemini-2.5-flash"),
 		VAPIDPublicKey:          strings.TrimSpace(os.Getenv("VAPID_PUBLIC_KEY")),
@@ -88,4 +90,13 @@ func getEnv(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func firstNonEmptyEnv(keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
 }
