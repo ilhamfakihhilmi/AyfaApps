@@ -1,0 +1,7 @@
+.vercel
+.env
+.env.*
+data/
+*firebase-adminsdk*.json
+*service-account*.json
+google-credentials.json

@@ -25,6 +25,9 @@ google-credentials.json
 api/data/*.json
 data/*.json
 .cache/
+.vercel/
+web/.vercel/
+api/.vercel/
 
 # Logs & OS files
 *.log
