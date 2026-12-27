@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -533,5 +534,78 @@ func TestPasswordRequiredLoginAndSwitch(t *testing.T) {
 	})
 	if wNewLogin.Code != http.StatusOK {
 		t.Fatalf("expected 200 logging in with new password, got %d", wNewLogin.Code)
+	}
+}
+
+func TestUpdateProfileAndMemberSync(t *testing.T) {
+	r := setupTestRouter()
+	tok := "dev:uid-fakih"
+
+	// 1. Update displayName, role, and avatarUrl
+	sampleAvatar := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
+	w := doJSON(r, "PUT", "/api/v1/me/profile", tok, "", map[string]any{
+		"displayName": "Fakih Hilmi",
+		"role":        "Suami",
+		"avatarUrl":   sampleAvatar,
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 updating profile, got %d %s", w.Code, w.Body.String())
+	}
+
+	// 2. Verify /me reflects updated profile
+	wMe := doJSON(r, "GET", "/api/v1/me", tok, "", nil)
+	var meRes struct {
+		Data struct {
+			User domain.User `json:"user"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(wMe.Body.Bytes(), &meRes)
+	if meRes.Data.User.DisplayName != "Fakih Hilmi" || meRes.Data.User.AvatarURL != sampleAvatar {
+		t.Fatalf("expected /me to return updated profile, got name=%q avatarLen=%d", meRes.Data.User.DisplayName, len(meRes.Data.User.AvatarURL))
+	}
+
+	// 3. Verify family members list is synced
+	wMem := doJSON(r, "GET", "/api/v1/families/fam-ayfa-demo/members", tok, "", nil)
+	var memRes struct {
+		Data []domain.Member `json:"data"`
+	}
+	_ = json.Unmarshal(wMem.Body.Bytes(), &memRes)
+	found := false
+	for _, m := range memRes.Data {
+		if m.UID == "uid-fakih" {
+			found = true
+			if m.DisplayName != "Fakih Hilmi" || m.AvatarURL != sampleAvatar {
+				t.Fatalf("expected member synced, got name=%q avatarLen=%d", m.DisplayName, len(m.AvatarURL))
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("member uid-fakih not found")
+	}
+
+	// 4. Clear avatarUrl with empty string
+	wClr := doJSON(r, "PUT", "/api/v1/me/profile", tok, "", map[string]any{
+		"avatarUrl": "",
+	})
+	if wClr.Code != http.StatusOK {
+		t.Fatalf("expected 200 clearing avatar, got %d %s", wClr.Code, wClr.Body.String())
+	}
+
+	// 5. Reject invalid avatarUrl and too-short displayName
+	if res := doJSON(r, "PUT", "/api/v1/me/profile", tok, "", map[string]any{"avatarUrl": "https://evil.com/x.png"}); res.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for non-data avatarUrl, got %d", res.Code)
+	}
+	if res := doJSON(r, "PUT", "/api/v1/me/profile", tok, "", map[string]any{"displayName": "A"}); res.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for short displayName, got %d", res.Code)
+	}
+
+	// 6. Verify empty invites & trash return JSON arrays [] (never null)
+	wInv := doJSON(r, "GET", "/api/v1/families/fam-ayfa-demo/invites", tok, "", nil)
+	if !strings.Contains(wInv.Body.String(), `"data":[]`) {
+		t.Fatalf("expected invites data to be [], got %s", wInv.Body.String())
+	}
+	wTrash := doJSON(r, "GET", "/api/v1/families/fam-ayfa-demo/trash", tok, "", nil)
+	if !strings.Contains(wTrash.Body.String(), `"data":[]`) {
+		t.Fatalf("expected trash data to be [], got %s", wTrash.Body.String())
 	}
 }

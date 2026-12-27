@@ -14,6 +14,7 @@ type User struct {
 	Email             string          `json:"email" firestore:"email"`
 	DisplayName       string          `json:"displayName" firestore:"displayName"`
 	Role              string          `json:"role" firestore:"role"` // "Suami" | "Istri" | "Anggota"
+	AvatarURL         string          `json:"avatarUrl,omitempty" firestore:"avatarUrl"`
 	FamilyID          string          `json:"familyId" firestore:"familyId"`
 	PasswordHash      string          `json:"-" firestore:"passwordHash"`
 	HasPassword       bool            `json:"hasPassword" firestore:"-"`
@@ -55,6 +56,7 @@ type Member struct {
 	DisplayName string    `json:"displayName" firestore:"displayName"`
 	Email       string    `json:"email" firestore:"email"`
 	Role        string    `json:"role" firestore:"role"`
+	AvatarURL   string    `json:"avatarUrl,omitempty" firestore:"avatarUrl"`
 	JoinedAt    time.Time `json:"joinedAt" firestore:"joinedAt"`
 }
 

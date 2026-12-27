@@ -54,7 +54,7 @@ async function request(path, { method = 'GET', body, headers = {}, isFormData = 
 export const api = {
   get: (path, opts) => request(path, opts),
   post: (path, body) => request(path, { method: 'POST', body }),
-  put: (path, body) => request(path, { method: 'PUT', body }),
+  put: (path, body, opts) => request(path, { ...opts, method: 'PUT', body }),
   del: (path) => request(path, { method: 'DELETE' }),
   upload: (path, formData) => request(path, { method: 'POST', body: formData, isFormData: true }),
   download: (path, filename) =>

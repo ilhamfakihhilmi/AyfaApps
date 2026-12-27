@@ -1240,7 +1240,7 @@ func (s *ToolsService) GlobalSearch(ctx context.Context, familyID, query string)
 	if q == "" {
 		return []domain.SearchResult{}, nil
 	}
-	var out []domain.SearchResult
+	out := make([]domain.SearchResult, 0)
 
 	if txs, err := s.store.ListTransactions(ctx, familyID, false); err == nil {
 		for _, tx := range txs {

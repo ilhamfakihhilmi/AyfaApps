@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState } from 'react';
+import { Component, StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -66,13 +66,58 @@ function ProtectedRoutes() {
   );
 }
 
+class AppErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error) {
+    return {
+      hasError: true,
+      message: error?.message || 'Terjadi kesalahan tampilan.',
+    };
+  }
+
+  componentDidCatch() {
+    // Error handled by fallback UI
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-cream dark:bg-dark-bg flex items-center justify-center p-5">
+          <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-dark-card border border-slate-200/80 dark:border-dark-border shadow-xl p-6 text-center space-y-4">
+            <h1 className="text-lg font-extrabold text-teal-deep dark:text-teal-200">
+              Terjadi kendala tampilan
+            </h1>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              {this.state.message}
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="w-full min-h-[46px] rounded-2xl bg-teal-deep hover:bg-teal-mid text-white text-sm font-bold transition-colors"
+            >
+              Muat Ulang
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <AppProvider>
-          <ProtectedRoutes />
-        </AppProvider>
+        <AppErrorBoundary>
+          <AppProvider>
+            <ProtectedRoutes />
+          </AppProvider>
+        </AppErrorBoundary>
       </BrowserRouter>
     </QueryClientProvider>
   </StrictMode>

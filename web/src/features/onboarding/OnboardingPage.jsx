@@ -5,6 +5,7 @@ import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   signInWithPopup,
+  updateProfile,
 } from 'firebase/auth';
 import { Copy, Check, Home, LogOut, Share2, UserPlus, Users, LogIn, Mail, X } from 'lucide-react';
 import { useApp } from '../../app/AppContext';
@@ -37,14 +38,16 @@ export function OnboardingPage() {
     return pendingInviteCode ? 'register' : 'login';
   });
   const [famTab, setFamTab] = useState(() => (pendingInviteCode ? 'join' : 'create'));
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => sessionStorage.getItem('ayfa_prefill_email') || '');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [setupLegacyPw, setSetupLegacyPw] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [role, setRole] = useState('Anggota');
-  const [isSignUp, setIsSignUp] = useState(() => Boolean(pendingInviteCode));
+  const [isSignUp, setIsSignUp] = useState(
+    () => sessionStorage.getItem('ayfa_auth_tab') === 'register' || Boolean(pendingInviteCode)
+  );
   const [familyName, setFamilyName] = useState('');
   const [timezone, setTimezone] = useState('Asia/Jakarta');
   const [inviteCode, setInviteCode] = useState(() => pendingInviteCode || '');
@@ -54,6 +57,7 @@ export function OnboardingPage() {
 
   useEffect(() => {
     sessionStorage.removeItem('ayfa_auth_tab');
+    sessionStorage.removeItem('ayfa_prefill_email');
   }, []);
 
   useEffect(() => {
@@ -169,13 +173,27 @@ export function OnboardingPage() {
     try {
       let cred;
       if (isSignUp) {
+        if (!displayName.trim()) {
+          toast('Nama panggilan wajib diisi.', 'error');
+          setBusy(false);
+          return;
+        }
         cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        await updateProfile(cred.user, { displayName: displayName.trim() }).catch(() => {});
+        const tok = await cred.user.getIdToken();
+        await api.put(
+          '/me/profile',
+          { displayName: displayName.trim(), role },
+          { token: tok }
+        ).catch(() => {});
+        localStorage.setItem('ayfa_has_account', 'true');
+        await loginWithToken(tok);
       } else {
         cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+        const tok = await cred.user.getIdToken();
+        localStorage.setItem('ayfa_has_account', 'true');
+        await loginWithToken(tok);
       }
-      const tok = await cred.user.getIdToken();
-      localStorage.setItem('ayfa_has_account', 'true');
-      await loginWithToken(tok);
       toast('Berhasil masuk!', 'success');
     } catch (err) {
       toast(err.message, 'error');
@@ -259,7 +277,9 @@ export function OnboardingPage() {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const demoAccounts = devAccounts.filter((a) => a.familyId === 'fam-ayfa-demo');
+  const demoAccounts = (Array.isArray(devAccounts) ? devAccounts : []).filter(
+    (a) => a.familyId === 'fam-ayfa-demo'
+  );
 
   return (
     <div className="min-h-screen bg-cream dark:bg-dark-bg flex items-center justify-center p-4">
@@ -329,6 +349,27 @@ export function OnboardingPage() {
                   </button>
                 </div>
                 <form onSubmit={handleFirebaseEmail} className="space-y-3">
+                  {isSignUp && (
+                    <>
+                      <Input
+                        label="Nama Panggilan"
+                        placeholder="Contoh: Fakih / Intan"
+                        value={displayName}
+                        onChange={(e) => setDisplayName(e.target.value)}
+                        required
+                      />
+                      <Select
+                        label="Peran di Keluarga"
+                        value={role}
+                        onChange={(e) => setRole(e.target.value)}
+                        options={[
+                          { value: 'Suami', label: 'Suami' },
+                          { value: 'Istri', label: 'Istri' },
+                          { value: 'Anggota', label: 'Anggota Keluarga' },
+                        ]}
+                      />
+                    </>
+                  )}
                   <Input
                     label="Email"
                     type="email"

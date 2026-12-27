@@ -88,7 +88,7 @@ func mapNotFound(err error) error {
 func listAll[T any](ctx context.Context, col *firestore.CollectionRef) ([]T, error) {
 	iter := col.Documents(ctx)
 	defer iter.Stop()
-	var out []T
+	out := make([]T, 0)
 	for {
 		doc, err := iter.Next()
 		if err == iterator.Done {
@@ -213,6 +213,27 @@ func (s *FirestoreStore) AddMember(ctx context.Context, familyID string, m *doma
 		s.publish(familyID, "members", "create", m, fmt.Sprintf("%s bergabung ke ruang keluarga", m.DisplayName))
 	}
 	return err
+}
+
+func (s *FirestoreStore) UpdateMemberProfile(ctx context.Context, familyID, uid, displayName, role, avatarURL string) error {
+	_, err := s.famCol(familyID, "members").Doc(uid).Update(ctx, []firestore.Update{
+		{Path: "displayName", Value: displayName},
+		{Path: "role", Value: role},
+		{Path: "avatarUrl", Value: avatarURL},
+	})
+	if err != nil {
+		if status.Code(err) == codes.NotFound {
+			return nil
+		}
+		return err
+	}
+	s.publish(familyID, "members", "update", &domain.Member{
+		UID:         uid,
+		DisplayName: displayName,
+		Role:        role,
+		AvatarURL:   avatarURL,
+	}, fmt.Sprintf("Profil %s diperbarui", displayName))
+	return nil
 }
 
 func (s *FirestoreStore) CreateInvite(ctx context.Context, familyID string, inv *domain.Invite) error {
@@ -515,7 +536,7 @@ func (s *FirestoreStore) ListBudgets(ctx context.Context, familyID string, inclu
 	if err != nil {
 		return nil, err
 	}
-	var out []domain.Budget
+	out := make([]domain.Budget, 0)
 	for _, x := range items {
 		if includeDeleted || x.DeletedAt == nil {
 			out = append(out, x)
@@ -536,7 +557,7 @@ func (s *FirestoreStore) ListBills(ctx context.Context, familyID string, include
 	if err != nil {
 		return nil, err
 	}
-	var out []domain.Bill
+	out := make([]domain.Bill, 0)
 	for _, x := range items {
 		if includeDeleted || x.DeletedAt == nil {
 			out = append(out, x)
@@ -568,7 +589,7 @@ func (s *FirestoreStore) ListDebts(ctx context.Context, familyID string, include
 	if err != nil {
 		return nil, err
 	}
-	var out []domain.Debt
+	out := make([]domain.Debt, 0)
 	for _, x := range items {
 		if includeDeleted || x.DeletedAt == nil {
 			out = append(out, x)
@@ -600,7 +621,7 @@ func (s *FirestoreStore) ListGoals(ctx context.Context, familyID string, include
 	if err != nil {
 		return nil, err
 	}
-	var out []domain.Goal
+	out := make([]domain.Goal, 0)
 	for _, x := range items {
 		if includeDeleted || x.DeletedAt == nil {
 			out = append(out, x)
@@ -632,7 +653,7 @@ func (s *FirestoreStore) ListAssets(ctx context.Context, familyID string, includ
 	if err != nil {
 		return nil, err
 	}
-	var out []domain.Asset
+	out := make([]domain.Asset, 0)
 	for _, x := range items {
 		if includeDeleted || x.DeletedAt == nil {
 			out = append(out, x)
@@ -653,7 +674,7 @@ func (s *FirestoreStore) ListEvents(ctx context.Context, familyID string, includ
 	if err != nil {
 		return nil, err
 	}
-	var out []domain.Event
+	out := make([]domain.Event, 0)
 	for _, x := range items {
 		if includeDeleted || x.DeletedAt == nil {
 			out = append(out, x)
@@ -674,7 +695,7 @@ func (s *FirestoreStore) ListTasks(ctx context.Context, familyID string, include
 	if err != nil {
 		return nil, err
 	}
-	var out []domain.Task
+	out := make([]domain.Task, 0)
 	for _, x := range items {
 		if includeDeleted || x.DeletedAt == nil {
 			out = append(out, x)
@@ -695,7 +716,7 @@ func (s *FirestoreStore) ListShoppingItems(ctx context.Context, familyID string,
 	if err != nil {
 		return nil, err
 	}
-	var out []domain.ShoppingItem
+	out := make([]domain.ShoppingItem, 0)
 	for _, x := range items {
 		if includeDeleted || x.DeletedAt == nil {
 			out = append(out, x)
@@ -716,7 +737,7 @@ func (s *FirestoreStore) ListLinks(ctx context.Context, familyID string, include
 	if err != nil {
 		return nil, err
 	}
-	var out []domain.LinkItem
+	out := make([]domain.LinkItem, 0)
 	for _, x := range items {
 		if includeDeleted || x.DeletedAt == nil {
 			out = append(out, x)
@@ -737,7 +758,7 @@ func (s *FirestoreStore) ListVehicles(ctx context.Context, familyID string, incl
 	if err != nil {
 		return nil, err
 	}
-	var out []domain.Vehicle
+	out := make([]domain.Vehicle, 0)
 	for _, x := range items {
 		if includeDeleted || x.DeletedAt == nil {
 			out = append(out, x)
@@ -769,7 +790,7 @@ func (s *FirestoreStore) ListServiceLogs(ctx context.Context, familyID string, i
 	if err != nil {
 		return nil, err
 	}
-	var out []domain.ServiceLog
+	out := make([]domain.ServiceLog, 0)
 	for _, x := range items {
 		if includeDeleted || x.DeletedAt == nil {
 			out = append(out, x)
@@ -790,7 +811,7 @@ func (s *FirestoreStore) ListHomeAssets(ctx context.Context, familyID string, in
 	if err != nil {
 		return nil, err
 	}
-	var out []domain.HomeAsset
+	out := make([]domain.HomeAsset, 0)
 	for _, x := range items {
 		if includeDeleted || x.DeletedAt == nil {
 			out = append(out, x)
@@ -811,7 +832,7 @@ func (s *FirestoreStore) ListJournals(ctx context.Context, familyID string, incl
 	if err != nil {
 		return nil, err
 	}
-	var out []domain.Journal
+	out := make([]domain.Journal, 0)
 	for _, x := range items {
 		if includeDeleted || x.DeletedAt == nil {
 			out = append(out, x)
@@ -832,7 +853,7 @@ func (s *FirestoreStore) ListTimeline(ctx context.Context, familyID string, incl
 	if err != nil {
 		return nil, err
 	}
-	var out []domain.TimelineItem
+	out := make([]domain.TimelineItem, 0)
 	for _, x := range items {
 		if includeDeleted || x.DeletedAt == nil {
 			out = append(out, x)
@@ -853,7 +874,7 @@ func (s *FirestoreStore) ListApprovals(ctx context.Context, familyID string, inc
 	if err != nil {
 		return nil, err
 	}
-	var out []domain.Approval
+	out := make([]domain.Approval, 0)
 	for _, x := range items {
 		if includeDeleted || x.DeletedAt == nil {
 			out = append(out, x)
@@ -885,7 +906,7 @@ func (s *FirestoreStore) ListSplits(ctx context.Context, familyID string, includ
 	if err != nil {
 		return nil, err
 	}
-	var out []domain.SplitExpense
+	out := make([]domain.SplitExpense, 0)
 	for _, x := range items {
 		if includeDeleted || x.DeletedAt == nil {
 			out = append(out, x)
@@ -919,7 +940,7 @@ func (s *FirestoreStore) ListPrivateItems(ctx context.Context, uid string) ([]do
 	if err != nil {
 		return nil, err
 	}
-	var out []domain.PrivateItem
+	out := make([]domain.PrivateItem, 0)
 	for _, it := range items {
 		if it.DeletedAt == nil {
 			out = append(out, it)
@@ -946,7 +967,7 @@ func (s *FirestoreStore) DeletePrivateItem(ctx context.Context, uid, id string) 
 // --- Trash ---
 
 func (s *FirestoreStore) ListTrash(ctx context.Context, familyID string) ([]domain.TrashEntry, error) {
-	var out []domain.TrashEntry
+	out := make([]domain.TrashEntry, 0)
 	if txs, err := s.ListTransactions(ctx, familyID, true); err == nil {
 		for _, x := range txs {
 			if x.DeletedAt != nil {

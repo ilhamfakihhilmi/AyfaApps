@@ -29,6 +29,7 @@ type Store interface {
 	IsFamilyMember(ctx context.Context, familyID, uid string) (bool, error)
 	ListMembers(ctx context.Context, familyID string) ([]domain.Member, error)
 	AddMember(ctx context.Context, familyID string, m *domain.Member) error
+	UpdateMemberProfile(ctx context.Context, familyID, uid, displayName, role, avatarURL string) error
 	CreateInvite(ctx context.Context, familyID string, inv *domain.Invite) error
 	ListInvites(ctx context.Context, familyID string) ([]domain.Invite, error)
 	FindInviteByCode(ctx context.Context, code string) (*domain.Invite, error)

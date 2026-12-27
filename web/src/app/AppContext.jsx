@@ -182,6 +182,7 @@ export function AppProvider({ children }) {
 
   useEffect(() => {
     let cancelled = false;
+    let unsubAuth = null;
     async function init() {
       try {
         const health = await api.get('/health');
@@ -202,18 +203,26 @@ export function AppProvider({ children }) {
       }
 
       if (isFirebaseConfigured && auth) {
-        onAuthStateChanged(auth, async (fbUser) => {
+        unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
+          if (cancelled) return;
           if (fbUser) {
             const idTok = await fbUser.getIdToken();
+            if (cancelled) return;
+            tokenRef.current = idTok;
             localStorage.setItem('ayfa_auth_token', idTok);
             setToken(idTok);
             await loadMe(idTok);
           } else {
             const saved = localStorage.getItem('ayfa_auth_token') || '';
             if (saved.startsWith('dev:')) {
+              tokenRef.current = saved;
               setToken(saved);
               await loadMe(saved);
             } else {
+              tokenRef.current = '';
+              setToken('');
+              setUser(null);
+              setFamily(null);
               setBootLoading(false);
             }
           }
@@ -230,6 +239,7 @@ export function AppProvider({ children }) {
     init();
     return () => {
       cancelled = true;
+      unsubAuth?.();
     };
   }, [loadMe]);
 
@@ -326,6 +336,8 @@ export function AppProvider({ children }) {
     tokenRef.current = '';
     localStorage.removeItem('ayfa_auth_token');
     sessionStorage.removeItem('ayfa_private_session');
+    setAccountSheetOpen(false);
+    setBootLoading(false);
     setToken('');
     setUser(null);
     setFamily(null);
@@ -385,7 +397,7 @@ export function AppProvider({ children }) {
     refreshDevAccounts,
     openQuickAdd,
     refreshOfflineCount,
-    refreshMe: () => loadMe(token),
+    refreshMe: () => loadMe(tokenRef.current || token),
     loginDev,
     loginWithToken,
     logout,

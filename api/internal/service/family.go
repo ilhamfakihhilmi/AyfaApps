@@ -57,6 +57,7 @@ func (s *FamilyService) CreateFamily(ctx context.Context, user *domain.User, nam
 		DisplayName: user.DisplayName,
 		Email:       user.Email,
 		Role:        user.Role,
+		AvatarURL:   user.AvatarURL,
 		JoinedAt:    time.Now(),
 	}
 	if err := s.store.CreateFamily(ctx, fam, founder); err != nil {
@@ -134,6 +135,7 @@ func (s *FamilyService) AcceptInvite(ctx context.Context, user *domain.User, cod
 		DisplayName: user.DisplayName,
 		Email:       user.Email,
 		Role:        user.Role,
+		AvatarURL:   user.AvatarURL,
 		JoinedAt:    time.Now(),
 	}
 	if err := s.store.AddMember(ctx, inv.FamilyID, member); err != nil {

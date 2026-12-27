@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { sendPasswordResetEmail, updateProfile } from 'firebase/auth';
 import {
   ArrowRightLeft,
+  Camera,
   Check,
   ChevronDown,
   ChevronUp,
@@ -9,18 +11,22 @@ import {
   KeyRound,
   Lock,
   LogOut,
+  Mail,
+  Pencil,
   Share2,
+  Trash2,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import { useApp } from '../app/AppContext';
 import { api } from '../lib/api';
-import { isFirebaseConfigured } from '../lib/firebase';
+import { auth, isFirebaseConfigured } from '../lib/firebase';
 import { formatDate } from '../lib/format';
+import { compressImageToDataUrl } from '../lib/homeCard';
 import { BottomSheet } from './BottomSheet';
 import { Badge, Button, Card } from './UI';
-import { Input } from './FormFields';
+import { Input, Select } from './FormFields';
 
 function buildInviteLink(code) {
   return `${window.location.origin}/?invite=${encodeURIComponent(code)}`;
@@ -69,17 +75,27 @@ export function AccountFamilySheet({ open, onClose }) {
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
 
-  const { data: members = [] } = useQuery({
+  // Edit profile state
+  const [editProfileOpen, setEditProfileOpen] = useState(false);
+  const [profileName, setProfileName] = useState('');
+  const [profileRole, setProfileRole] = useState('Suami');
+  const [profileAvatar, setProfileAvatar] = useState('');
+  const [profileSaving, setProfileSaving] = useState(false);
+  const avatarInputRef = useRef(null);
+
+  const { data: membersData } = useQuery({
     queryKey: ['members', familyId],
     queryFn: () => api.get(`/families/${familyId}/members`),
     enabled: Boolean(open && familyId),
   });
+  const members = Array.isArray(membersData) ? membersData : [];
 
-  const { data: invites = [] } = useQuery({
+  const { data: invitesData } = useQuery({
     queryKey: ['invites', familyId],
     queryFn: () => api.get(`/families/${familyId}/invites`),
     enabled: Boolean(open && familyId),
   });
+  const invites = Array.isArray(invitesData) ? invitesData : [];
 
   const { data: invitePreview, isError: previewError } = useQuery({
     queryKey: ['invitePreview', pendingInviteCode],
@@ -99,8 +115,77 @@ export function AccountFamilySheet({ open, onClose }) {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmNewPassword('');
+      setEditProfileOpen(false);
     }
   }, [open]);
+
+  const toggleEditProfile = () => {
+    if (!editProfileOpen) {
+      setProfileName(user?.displayName || '');
+      setProfileRole(user?.role || 'Anggota');
+      setProfileAvatar(user?.avatarUrl || '');
+    }
+    setEditProfileOpen((v) => !v);
+  };
+
+  const handleAvatarPick = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await compressImageToDataUrl(file, 320, 0.78);
+      if (dataUrl.length > 350000) {
+        toast('Ukuran foto terlalu besar, pilih gambar lain.', 'error');
+        return;
+      }
+      setProfileAvatar(dataUrl);
+    } catch (err) {
+      toast(err.message || 'Gagal memproses foto profil.', 'error');
+    }
+  };
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    const trimmed = profileName.trim();
+    if (trimmed.length < 2 || trimmed.length > 60) {
+      toast('Nama panggilan harus 2–60 karakter.', 'error');
+      return;
+    }
+    setProfileSaving(true);
+    try {
+      await api.put('/me/profile', {
+        displayName: trimmed,
+        role: profileRole,
+        avatarUrl: profileAvatar,
+      });
+      if (isFirebaseConfigured && auth?.currentUser) {
+        updateProfile(auth.currentUser, { displayName: trimmed }).catch(() => {});
+      }
+      await refreshMe();
+      if (familyId) {
+        queryClient.invalidateQueries({ queryKey: ['members', familyId] });
+      }
+      setEditProfileOpen(false);
+      toast('Profil berhasil diperbarui!', 'success');
+    } catch (err) {
+      toast(err.message || 'Gagal menyimpan profil.', 'error');
+    } finally {
+      setProfileSaving(false);
+    }
+  };
+
+  const handleSendPasswordReset = async () => {
+    if (!isFirebaseConfigured || !auth || !user?.email) return;
+    setBusy(true);
+    try {
+      await sendPasswordResetEmail(auth, user.email);
+      toast('Link ubah kata sandi sudah dikirim ke emailmu!', 'success');
+    } catch (err) {
+      toast(err.message || 'Gagal mengirim email ubah kata sandi.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const activePendingInvite =
     latestCreatedInvite ||
@@ -157,6 +242,9 @@ export function AccountFamilySheet({ open, onClose }) {
   const startSwitch = (member) => {
     if (!member || member.uid === user?.uid) return;
     if (isFirebaseConfigured || mode !== 'dev') {
+      if (member.email) {
+        sessionStorage.setItem('ayfa_prefill_email', member.email);
+      }
       handleLogoutSwitch();
       return;
     }
@@ -331,9 +419,17 @@ export function AccountFamilySheet({ open, onClose }) {
         {/* 1. Active Account */}
         <Card className="p-3.5 space-y-3 bg-cream/60 dark:bg-dark-bg">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-teal-deep text-white font-extrabold text-base flex items-center justify-center shrink-0">
-              {(user?.displayName || 'A').slice(0, 1).toUpperCase()}
-            </div>
+            {user?.avatarUrl ? (
+              <img
+                src={user.avatarUrl}
+                alt={user.displayName || 'Profil'}
+                className="w-11 h-11 rounded-2xl object-cover shrink-0 border border-slate-200/70 dark:border-dark-border"
+              />
+            ) : (
+              <div className="w-11 h-11 rounded-2xl bg-teal-deep text-white font-extrabold text-base flex items-center justify-center shrink-0">
+                {(user?.displayName || 'A').slice(0, 1).toUpperCase()}
+              </div>
+            )}
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 flex-wrap">
                 <p className="text-sm font-extrabold text-slate-900 dark:text-slate-100 truncate">
@@ -346,7 +442,101 @@ export function AccountFamilySheet({ open, onClose }) {
                 {family?.name || 'Ruang Keluarga'}
               </p>
             </div>
+            <button
+              type="button"
+              onClick={toggleEditProfile}
+              className={`min-h-[34px] px-2.5 rounded-xl text-[11px] font-bold flex items-center gap-1 shrink-0 transition-colors ${
+                editProfileOpen
+                  ? 'bg-coral-soft text-coral-dark dark:bg-coral/20 dark:text-coral'
+                  : 'bg-white dark:bg-dark-card border border-slate-200/80 dark:border-dark-border text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-dark-border/60'
+              }`}
+            >
+              <Pencil className="w-3 h-3" /> {editProfileOpen ? 'Tutup' : 'Edit Profil'}
+            </button>
           </div>
+
+          {editProfileOpen && (
+            <form
+              onSubmit={handleSaveProfile}
+              className="pt-3 border-t border-slate-200/70 dark:border-dark-border space-y-3"
+            >
+              <div className="flex items-center gap-3">
+                {profileAvatar ? (
+                  <img
+                    src={profileAvatar}
+                    alt="Preview foto profil"
+                    className="w-14 h-14 rounded-2xl object-cover shrink-0 border border-slate-200 dark:border-dark-border"
+                  />
+                ) : (
+                  <div className="w-14 h-14 rounded-2xl bg-teal-deep text-white font-extrabold text-xl flex items-center justify-center shrink-0">
+                    {(profileName || user?.displayName || 'A').slice(0, 1).toUpperCase()}
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    ref={avatarInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleAvatarPick}
+                    className="hidden"
+                  />
+                  <Button
+                    type="button"
+                    variant="soft"
+                    onClick={() => avatarInputRef.current?.click()}
+                    className="text-xs min-h-[36px] px-3"
+                  >
+                    <Camera className="w-3.5 h-3.5" /> Pilih Foto
+                  </Button>
+                  {profileAvatar && (
+                    <Button
+                      type="button"
+                      variant="soft"
+                      onClick={() => setProfileAvatar('')}
+                      className="text-xs min-h-[36px] px-3 text-rose-600 dark:text-rose-300"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Hapus Foto
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              <Input
+                label="Nama Panggilan"
+                value={profileName}
+                onChange={(e) => setProfileName(e.target.value)}
+                placeholder="Nama panggilan kamu"
+                required
+              />
+              <Select
+                label="Peran di Keluarga"
+                value={profileRole}
+                onChange={(e) => setProfileRole(e.target.value)}
+                options={[
+                  { value: 'Suami', label: 'Suami' },
+                  { value: 'Istri', label: 'Istri' },
+                  { value: 'Anggota', label: 'Anggota Keluarga' },
+                ]}
+              />
+              <div className="rounded-xl bg-slate-100/80 dark:bg-dark-card px-3 py-2 border border-slate-200/70 dark:border-dark-border">
+                <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400">Email</p>
+                <p className="text-xs text-slate-700 dark:text-slate-200 truncate">{user?.email}</p>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <Button
+                  type="button"
+                  variant="soft"
+                  onClick={() => setEditProfileOpen(false)}
+                  className="text-xs min-h-[40px]"
+                >
+                  Batal
+                </Button>
+                <Button type="submit" disabled={profileSaving} className="text-xs min-h-[40px]">
+                  {profileSaving ? 'Menyimpan...' : 'Simpan Profil'}
+                </Button>
+              </div>
+            </form>
+          )}
 
           <div className="grid grid-cols-2 gap-2">
             <Button variant="soft" onClick={handleLogoutSwitch} className="text-xs min-h-[40px]">
@@ -356,6 +546,19 @@ export function AccountFamilySheet({ open, onClose }) {
               <UserPlus className="w-3.5 h-3.5" /> Akun Baru
             </Button>
           </div>
+
+          {isFirebaseConfigured && auth && user?.email && (
+            <div className="pt-1 border-t border-slate-200/70 dark:border-dark-border">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleSendPasswordReset}
+                className="w-full flex items-center justify-center gap-1.5 text-[11px] font-bold text-teal-deep dark:text-teal-300 py-1.5 rounded-xl hover:bg-teal-soft/50 dark:hover:bg-teal-deep/25 transition-colors disabled:opacity-50"
+              >
+                <Mail className="w-3.5 h-3.5" /> Kirim Link Ubah Kata Sandi ke Email
+              </button>
+            </div>
+          )}
 
           {mode === 'dev' && (
             <div className="pt-1 border-t border-slate-200/70 dark:border-dark-border space-y-2">
@@ -443,13 +646,21 @@ export function AccountFamilySheet({ open, onClose }) {
                 >
                   <div className="p-3 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <div
-                        className={`w-9 h-9 rounded-xl font-bold text-xs flex items-center justify-center shrink-0 ${
-                          m.role === 'Istri' ? 'bg-coral text-white' : 'bg-teal-deep text-white'
-                        }`}
-                      >
-                        {(m.displayName || 'A').slice(0, 1).toUpperCase()}
-                      </div>
+                      {m.avatarUrl ? (
+                        <img
+                          src={m.avatarUrl}
+                          alt={m.displayName || 'Anggota'}
+                          className="w-9 h-9 rounded-xl object-cover shrink-0 border border-slate-200/70 dark:border-dark-border"
+                        />
+                      ) : (
+                        <div
+                          className={`w-9 h-9 rounded-xl font-bold text-xs flex items-center justify-center shrink-0 ${
+                            m.role === 'Istri' ? 'bg-coral text-white' : 'bg-teal-deep text-white'
+                          }`}
+                        >
+                          {(m.displayName || 'A').slice(0, 1).toUpperCase()}
+                        </div>
+                      )}
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
                           {m.displayName} <span className="font-normal text-slate-500">({m.role})</span>

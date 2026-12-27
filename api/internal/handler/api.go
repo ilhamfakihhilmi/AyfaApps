@@ -221,6 +221,53 @@ func (h *APIHandler) Me(c *gin.Context) {
 	})
 }
 
+func (h *APIHandler) UpdateProfile(c *gin.Context) {
+	u := middleware.CurrentUser(c)
+	var req struct {
+		DisplayName *string `json:"displayName"`
+		Role        *string `json:"role"`
+		AvatarURL   *string `json:"avatarUrl"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		Fail(c, http.StatusBadRequest, "INVALID_INPUT", "Data profil tidak valid")
+		return
+	}
+	if req.DisplayName != nil {
+		name := strings.TrimSpace(*req.DisplayName)
+		if len([]rune(name)) < 2 || len([]rune(name)) > 60 {
+			Fail(c, http.StatusBadRequest, "INVALID_INPUT", "Nama panggilan harus 2–60 karakter")
+			return
+		}
+		u.DisplayName = name
+	}
+	if req.Role != nil {
+		role := strings.TrimSpace(*req.Role)
+		if role != "Suami" && role != "Istri" && role != "Anggota" {
+			Fail(c, http.StatusBadRequest, "INVALID_INPUT", "Peran harus Suami, Istri, atau Anggota")
+			return
+		}
+		u.Role = role
+	}
+	if req.AvatarURL != nil {
+		avatar := strings.TrimSpace(*req.AvatarURL)
+		if avatar != "" {
+			if !strings.HasPrefix(avatar, "data:image/") || len(avatar) > 350000 {
+				Fail(c, http.StatusBadRequest, "INVALID_INPUT", "Format atau ukuran foto profil tidak valid")
+				return
+			}
+		}
+		u.AvatarURL = avatar
+	}
+	if err := h.store.SaveUser(c.Request.Context(), u); err != nil {
+		Fail(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+		return
+	}
+	if u.FamilyID != "" {
+		_ = h.store.UpdateMemberProfile(c.Request.Context(), u.FamilyID, u.UID, u.DisplayName, u.Role, u.AvatarURL)
+	}
+	OK(c, u)
+}
+
 func (h *APIHandler) UpdatePreferences(c *gin.Context) {
 	u := middleware.CurrentUser(c)
 	var req struct {

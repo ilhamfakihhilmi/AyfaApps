@@ -403,6 +403,28 @@ func (s *MemoryStore) AddMember(_ context.Context, familyID string, m *domain.Me
 	return nil
 }
 
+func (s *MemoryStore) UpdateMemberProfile(_ context.Context, familyID, uid, displayName, role, avatarURL string) error {
+	s.mu.Lock()
+	fd, ok := s.families[familyID]
+	if !ok {
+		s.mu.Unlock()
+		return nil
+	}
+	m, exists := fd.Members[uid]
+	if !exists {
+		s.mu.Unlock()
+		return nil
+	}
+	m.DisplayName = displayName
+	m.Role = role
+	m.AvatarURL = avatarURL
+	fd.Members[uid] = m
+	s.persistLocked()
+	s.mu.Unlock()
+	s.publish(familyID, "members", "update", &m, fmt.Sprintf("Profil %s diperbarui", m.DisplayName))
+	return nil
+}
+
 func (s *MemoryStore) CreateInvite(_ context.Context, familyID string, inv *domain.Invite) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1387,7 +1409,7 @@ func (s *MemoryStore) ListTrash(_ context.Context, familyID string) ([]domain.Tr
 	if err != nil {
 		return nil, err
 	}
-	var out []domain.TrashEntry
+	out := make([]domain.TrashEntry, 0)
 	for _, x := range fd.Transactions {
 		if x.DeletedAt != nil {
 			out = append(out, domain.TrashEntry{Collection: "transactions", ID: x.ID, Label: fmt.Sprintf("%s — %s", x.Category, x.Note), Amount: x.AmountIDR, DeletedAt: *x.DeletedAt})

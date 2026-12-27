@@ -33,6 +33,7 @@ func BuildRouter(cfg *config.Config, store repository.Store, fbAuth *auth.Client
 	authed := v1.Group("")
 	authed.Use(middleware.Auth(cfg.AppMode, fbAuth, store))
 	authed.GET("/me", h.Me)
+	authed.PUT("/me/profile", h.UpdateProfile)
 	authed.PUT("/me/preferences", h.UpdatePreferences)
 	authed.POST("/me/password", h.UpdatePassword)
 	authed.POST("/families", h.CreateFamily)
