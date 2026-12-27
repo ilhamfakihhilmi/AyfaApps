@@ -1,0 +1,406 @@
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Bell,
+  Check,
+  CheckCheck,
+  Clock,
+  Lock,
+  ShoppingCart,
+  Smartphone,
+  Trash2,
+} from 'lucide-react';
+import { useApp } from '../../app/AppContext';
+import { api } from '../../lib/api';
+import { requestPushNotificationPermission } from '../../lib/firebase';
+import { BottomSheet } from '../../components/BottomSheet';
+import { Badge, Button, Card, EmptyState, Skeleton } from '../../components/UI';
+import { Input } from '../../components/FormFields';
+
+const CATEGORY_LABELS = {
+  partner_activity: 'Aktivitas Pasangan (realtime)',
+  active_timer: 'Timer Menyusu / Tidur Aktif',
+  breastfeed: 'Pengingat Menyusu',
+  pumping: 'Pengingat Pumping',
+  diaper: 'Pengingat Ganti Popok',
+  medicine: 'Jadwal Obat / Vitamin',
+  custom: 'Pengingat Custom',
+  immunization: 'Jadwal Imunisasi (H-7, H-1, H-0)',
+  checkup: 'Kontrol Kehamilan & Dokter',
+  growth: 'Timbang & Ukur Bulanan',
+  asip_expiry: 'ASIP Mendekati Batas Simpan',
+  supply_low: 'Stok Popok / Susu Menipis',
+  child_budget: 'Budget Anak Hampir Terlampaui',
+  milestone: 'Milestone Si Kecil',
+  monthly_age: 'Ulang Bulan Si Kecil',
+  daily_summary: 'Ringkasan Harian',
+};
+
+const STATUS_BADGE = {
+  unread: { label: 'Baru', tone: 'coral' },
+  read: { label: 'Dibaca', tone: 'slate' },
+  done: { label: 'Sudah', tone: 'sage' },
+  snoozed: { label: 'Ditunda 15m', tone: 'amber' },
+  cancelled: { label: 'Dibatalkan', tone: 'slate' },
+};
+
+function isIOSDevice() {
+  if (typeof navigator === 'undefined') return false;
+  return /iphone|ipad|ipod/i.test(navigator.userAgent);
+}
+
+function isStandalonePWA() {
+  if (typeof window === 'undefined') return false;
+  return Boolean(window.navigator.standalone || window.matchMedia?.('(display-mode: standalone)').matches);
+}
+
+function getOrCreateDeviceId() {
+  const key = 'ayfa_device_id';
+  let id = localStorage.getItem(key);
+  if (!id) {
+    id = `dev-${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(key, id);
+  }
+  return id;
+}
+
+export function NotificationCenterSheet({ open, onClose, highlightNotifId = '' }) {
+  const { familyId, toast } = useApp();
+  const queryClient = useQueryClient();
+  const [tab, setTab] = useState('inbox'); // 'inbox' | 'settings'
+  const [busy, setBusy] = useState(false);
+
+  const { data: notifData, isLoading: loadingInbox } = useQuery({
+    queryKey: ['notifications'],
+    queryFn: () => api.get('/notifications?limit=80'),
+    enabled: Boolean(open),
+  });
+  const items = Array.isArray(notifData?.items) ? notifData.items : [];
+  const unreadCount = notifData?.unreadCount || 0;
+
+  const { data: prefs } = useQuery({
+    queryKey: ['notificationPrefs'],
+    queryFn: () => api.get('/me/notification-prefs'),
+    enabled: Boolean(open && tab === 'settings'),
+  });
+
+  const { data: devicesData } = useQuery({
+    queryKey: ['myDevices'],
+    queryFn: () => api.get('/me/devices'),
+    enabled: Boolean(open && tab === 'settings'),
+  });
+  const devices = Array.isArray(devicesData) ? devicesData : [];
+
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    queryClient.invalidateQueries({ queryKey: ['childReminders', familyId] });
+    queryClient.invalidateQueries({ queryKey: ['shopping', familyId] });
+  };
+
+  const handleAction = async (notif, action) => {
+    setBusy(true);
+    try {
+      await api.post(`/notifications/${notif.id}/action`, { action, snoozeMinutes: 15 });
+      if (action === 'done') toast('Pengingat ditandai sudah!', 'success');
+      else if (action === 'snooze') toast('Pengingat ditunda 15 menit.', 'info');
+      else if (action === 'add_to_shopping') toast('Berhasil ditambahkan ke daftar belanja keluarga!', 'success');
+      refresh();
+    } catch (err) {
+      toast(err.message || 'Gagal memproses aksi.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    try {
+      await api.post('/notifications/read-all', {});
+      refresh();
+      toast('Semua notifikasi ditandai dibaca.', 'info');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  };
+
+  const updatePrefs = async (patch) => {
+    try {
+      await api.put('/me/notification-prefs', patch);
+      queryClient.invalidateQueries({ queryKey: ['notificationPrefs'] });
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  };
+
+  const handleEnableDevicePush = async () => {
+    setBusy(true);
+    try {
+      const res = await requestPushNotificationPermission();
+      if (!res.granted) {
+        toast(res.reason, 'info');
+        return;
+      }
+      const deviceId = getOrCreateDeviceId();
+      const platform = isIOSDevice() ? 'ios_pwa' : /android/i.test(navigator.userAgent) ? 'android_pwa' : 'web';
+      const tokenStub = `web-push-${deviceId}-${Date.now()}`;
+      await api.post('/me/devices', {
+        deviceId,
+        token: tokenStub,
+        platform,
+        userAgent: navigator.userAgent.slice(0, 120),
+      });
+      queryClient.invalidateQueries({ queryKey: ['myDevices'] });
+      toast('Perangkat terdaftar untuk menerima notifikasi!', 'success');
+    } catch (err) {
+      toast(err.message || 'Gagal mengaktifkan notifikasi perangkat.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteDevice = async (deviceId) => {
+    try {
+      await api.del(`/me/devices/${deviceId}`);
+      queryClient.invalidateQueries({ queryKey: ['myDevices'] });
+      toast('Perangkat dihapus.', 'info');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  };
+
+  const iosNotInstalled = isIOSDevice() && !isStandalonePWA();
+
+  return (
+    <BottomSheet open={open} onClose={onClose} title="Pusat Notifikasi Si Kecil">
+      <div className="space-y-3.5">
+        {/* Tabs */}
+        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-dark-bg">
+          <button
+            type="button"
+            onClick={() => setTab('inbox')}
+            className={`min-h-[38px] rounded-lg text-xs font-bold ${
+              tab === 'inbox' ? 'bg-teal-deep text-white' : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            Kotak Masuk {unreadCount > 0 ? `(${unreadCount})` : ''}
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('settings')}
+            className={`min-h-[38px] rounded-lg text-xs font-bold ${
+              tab === 'settings' ? 'bg-teal-deep text-white' : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            Pengaturan & Perangkat
+          </button>
+        </div>
+
+        {tab === 'inbox' ? (
+          <div className="space-y-2.5">
+            {unreadCount > 0 && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleMarkAllRead}
+                  className="text-[11px] font-bold text-teal-deep dark:text-teal-300 flex items-center gap-1"
+                >
+                  <CheckCheck className="w-3.5 h-3.5" /> Tandai Semua Dibaca
+                </button>
+              </div>
+            )}
+
+            {loadingInbox ? (
+              <Skeleton className="h-28" />
+            ) : items.length === 0 ? (
+              <EmptyState
+                icon={Bell}
+                title="Belum ada notifikasi"
+                description="Semua aktivitas pasangan, pengingat rutin, batas ASIP, dan stok menipis akan muncul di sini."
+              />
+            ) : (
+              items.map((n) => {
+                const st = STATUS_BADGE[n.status] || { label: n.status, tone: 'slate' };
+                const isHighlighted = highlightNotifId && highlightNotifId === n.id;
+                const canConfirm = n.actionType === 'reminder_confirm' && (n.status === 'unread' || n.status === 'read' || n.status === 'snoozed');
+                const canShop = n.actionType === 'add_to_shopping' && n.status !== 'done';
+                return (
+                  <Card
+                    key={n.id}
+                    className={`p-3.5 space-y-2 ${
+                      isHighlighted
+                        ? 'border-coral bg-coral-soft/35 dark:bg-coral/15'
+                        : n.status === 'unread'
+                          ? 'border-teal-deep/40 bg-teal-soft/30 dark:bg-teal-deep/15'
+                          : ''
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="text-xs font-extrabold">{n.title}</p>
+                          <Badge tone={st.tone}>{st.label}</Badge>
+                          {n.important && <Badge tone="coral">Penting</Badge>}
+                          {n.eventCount > 1 && <Badge tone="teal">{n.eventCount} digabung</Badge>}
+                        </div>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">{n.body}</p>
+                        <p className="text-[10px] text-slate-400">
+                          {new Date(n.updatedAt || n.createdAt).toLocaleString('id-ID', {
+                            day: 'numeric',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </p>
+                      </div>
+                    </div>
+
+                    {canConfirm && (
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        <Button disabled={busy} onClick={() => handleAction(n, 'done')} className="text-xs min-h-[38px]">
+                          <Check className="w-3.5 h-3.5" /> Sudah
+                        </Button>
+                        <Button variant="soft" disabled={busy} onClick={() => handleAction(n, 'snooze')} className="text-xs min-h-[38px]">
+                          <Clock className="w-3.5 h-3.5" /> Tunda 15 menit
+                        </Button>
+                      </div>
+                    )}
+
+                    {canShop && (
+                      <Button variant="coral" disabled={busy} onClick={() => handleAction(n, 'add_to_shopping')} className="w-full text-xs min-h-[38px]">
+                        <ShoppingCart className="w-3.5 h-3.5" /> Masukkan ke Daftar Belanja
+                      </Button>
+                    )}
+                  </Card>
+                );
+              })
+            )}
+          </div>
+        ) : (
+          <div className="space-y-3.5">
+            {/* Global toggle & lock-screen privacy */}
+            <Card className="p-3.5 space-y-3">
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <div>
+                  <p className="text-xs font-extrabold">Aktifkan Notifikasi Si Kecil</p>
+                  <p className="text-[10px] text-slate-500">Cadangan tetap tersedia di Kotak Masuk dalam aplikasi.</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(prefs?.enabled ?? true)}
+                  onChange={(e) => updatePrefs({ enabled: e.target.checked })}
+                  className="w-5 h-5 accent-teal-deep"
+                />
+              </label>
+
+              <div className="pt-2 border-t border-slate-100 dark:border-dark-border flex items-start gap-2">
+                <Lock className="w-4 h-4 text-teal-deep dark:text-teal-300 shrink-0 mt-0.5" />
+                <label className="flex-1 flex items-center justify-between gap-2 cursor-pointer">
+                  <span className="text-[11px] leading-snug">
+                    <strong>Privasi Layar Kunci:</strong> sembunyikan nama anak & detail sensitif di layar kunci.
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(prefs?.lockScreenSafeText ?? true)}
+                    onChange={(e) => updatePrefs({ lockScreenSafeText: e.target.checked })}
+                    className="w-4 h-4 accent-teal-deep shrink-0"
+                  />
+                </label>
+              </div>
+            </Card>
+
+            {/* Quiet hours */}
+            <Card className="p-3.5 space-y-2.5">
+              <label className="flex items-center justify-between gap-2 cursor-pointer">
+                <div>
+                  <p className="text-xs font-extrabold">Jam Tenang</p>
+                  <p className="text-[10px] text-slate-500">Pengingat bertanda Penting tetap dikirim.</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(prefs?.quietHoursEnabled)}
+                  onChange={(e) => updatePrefs({ quietHoursEnabled: e.target.checked })}
+                  className="w-5 h-5 accent-teal-deep"
+                />
+              </label>
+              {prefs?.quietHoursEnabled && (
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <Input
+                    label="Mulai"
+                    type="time"
+                    value={prefs.quietStart || '22:00'}
+                    onChange={(e) => updatePrefs({ quietStart: e.target.value })}
+                  />
+                  <Input
+                    label="Selesai"
+                    type="time"
+                    value={prefs.quietEnd || '06:00'}
+                    onChange={(e) => updatePrefs({ quietEnd: e.target.value })}
+                  />
+                </div>
+              )}
+            </Card>
+
+            {/* Per-category toggles */}
+            <Card className="p-3.5 space-y-2">
+              <p className="text-xs font-extrabold">Jenis Notifikasi</p>
+              <div className="divide-y divide-slate-100 dark:divide-dark-border">
+                {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
+                  <label key={key} className="py-2 flex items-center justify-between gap-2 cursor-pointer text-[11px]">
+                    <span>{label}</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(prefs?.categories?.[key] ?? true)}
+                      onChange={(e) => updatePrefs({ categories: { [key]: e.target.checked } })}
+                      className="w-4 h-4 accent-teal-deep shrink-0"
+                    />
+                  </label>
+                ))}
+              </div>
+            </Card>
+
+            {/* Device Push Registration & iOS Guidance */}
+            <Card className="p-3.5 space-y-2.5">
+              <p className="text-xs font-extrabold flex items-center gap-1.5">
+                <Smartphone className="w-4 h-4 text-teal-deep dark:text-teal-300" /> Notifikasi Perangkat (Push)
+              </p>
+              {iosNotInstalled ? (
+                <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-3 text-[11px] text-amber-900 dark:text-amber-100 space-y-1">
+                  <p className="font-bold">Panduan iPhone / iPad (iOS)</p>
+                  <p>1. Ketuk tombol <strong>Bagikan (Share)</strong> di Safari.</p>
+                  <p>2. Pilih <strong>Tambahkan ke Layar Utama (Add to Home Screen)</strong>.</p>
+                  <p>3. Buka AyFa dari Home Screen, lalu aktifkan notifikasi di sini.</p>
+                </div>
+              ) : (
+                <Button onClick={handleEnableDevicePush} disabled={busy} className="w-full text-xs">
+                  Aktifkan Notifikasi Perangkat
+                </Button>
+              )}
+
+              {devices.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  {devices.map((d) => (
+                    <div key={d.deviceId} className="flex items-center justify-between gap-2 text-[11px] p-2 rounded-xl bg-cream/70 dark:bg-dark-bg">
+                      <div className="min-w-0">
+                        <p className="font-bold truncate">{d.platform} • {d.deviceId}</p>
+                        <p className="text-[10px] text-slate-400 truncate">
+                          Diperbarui {new Date(d.updatedAt).toLocaleDateString('id-ID')}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteDevice(d.deviceId)}
+                        aria-label="Hapus perangkat"
+                        className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-rose-500"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+          </div>
+        )}
+      </div>
+    </BottomSheet>
+  );
+}

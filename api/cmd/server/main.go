@@ -15,6 +15,7 @@ import (
 	"ayfa-api/internal/config"
 	"ayfa-api/internal/handler"
 	"ayfa-api/internal/repository"
+	"ayfa-api/internal/service"
 )
 
 func main() {
@@ -26,6 +27,7 @@ func main() {
 	var (
 		store  repository.Store
 		fbAuth *auth.Client
+		pusher service.FCMPusher
 	)
 
 	if cfg.AppMode == "firebase" {
@@ -69,6 +71,11 @@ func main() {
 			log.Fatalf("Gagal inisialisasi Firestore: %v", err)
 		}
 		defer func() { _ = fsClient.Close() }()
+		if fbMsg, msgErr := app.Messaging(ctx); msgErr == nil {
+			pusher = service.NewFirebaseFCMPusher(fbMsg)
+		} else {
+			log.Printf("Peringatan: FCM Messaging tidak aktif: %v", msgErr)
+		}
 		store = repository.NewFirestoreStore(fsClient)
 		gin.SetMode(gin.ReleaseMode)
 		log.Println("AyFa API berjalan dalam mode FIREBASE")
@@ -77,7 +84,7 @@ func main() {
 		log.Printf("AyFa API berjalan dalam mode DEV LOKAL (data: %s)", cfg.DataFile)
 	}
 
-	router := handler.BuildRouter(cfg, store, fbAuth)
+	router := handler.BuildRouterWithMessaging(cfg, store, fbAuth, pusher)
 	log.Printf("Server mendengarkan di http://localhost:%s/api/v1", cfg.Port)
 	if err := router.Run(":" + cfg.Port); err != nil {
 		log.Fatalf("Server berhenti: %v", err)

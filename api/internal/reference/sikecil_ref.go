@@ -15,6 +15,9 @@ var immunizationIDAIJSON []byte
 //go:embed mpasi_idai.json
 var mpasiIDAIJSON []byte
 
+//go:embed asip_storage.json
+var asipStorageJSON []byte
+
 type WHOSeriesPoint struct {
 	AgeMonths int     `json:"ageMonths"`
 	SDMinus2  float64 `json:"sdMinus2"`
@@ -71,10 +74,31 @@ type MPASIReference struct {
 	Principles   []string     `json:"principles"`
 }
 
+type ASIPStorageLimit struct {
+	Code               string `json:"code"`
+	Label              string `json:"label"`
+	Temperature        string `json:"temperature"`
+	IdealLabel         string `json:"idealLabel"`
+	MaxHours           int    `json:"maxHours"`
+	AcceptableMaxHours int    `json:"acceptableMaxHours"`
+	WarnBeforeHours    int    `json:"warnBeforeHours"`
+	Notes              string `json:"notes"`
+}
+
+type ASIPStorageReference struct {
+	Source       string             `json:"source"`
+	Version      string             `json:"version"`
+	VerifiedDate string             `json:"verifiedDate"`
+	Disclaimer   string             `json:"disclaimer"`
+	Locations    []ASIPStorageLimit `json:"locations"`
+	HandlingTips []string           `json:"handlingTips"`
+}
+
 type SiKecilReference struct {
 	WHOGrowth    WHOGrowthStandard     `json:"whoGrowth"`
 	Immunization ImmunizationReference `json:"immunization"`
 	MPASI        MPASIReference        `json:"mpasi"`
+	ASIPStorage  ASIPStorageReference  `json:"asipStorage"`
 }
 
 var (
@@ -94,6 +118,20 @@ func GetSiKecilReference() SiKecilReference {
 		if err := json.Unmarshal(mpasiIDAIJSON, &refData.MPASI); err != nil {
 			panic("gagal memuat mpasi_idai.json: " + err.Error())
 		}
+		if err := json.Unmarshal(asipStorageJSON, &refData.ASIPStorage); err != nil {
+			panic("gagal memuat asip_storage.json: " + err.Error())
+		}
 	})
 	return refData
+}
+
+// FindASIPStorageLimit looks up official CDC/IDAI storage guidelines by storage location code.
+func FindASIPStorageLimit(code string) (ASIPStorageLimit, bool) {
+	ref := GetSiKecilReference()
+	for _, loc := range ref.ASIPStorage.Locations {
+		if loc.Code == code {
+			return loc, true
+		}
+	}
+	return ASIPStorageLimit{}, false
 }

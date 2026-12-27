@@ -27,6 +27,7 @@ import { Input, Select, Textarea } from '../../components/FormFields';
 
 const STORAGE_LABELS = {
   suhu_ruang: 'Suhu Ruang',
+  cooler_bag: 'Cooler Bag + Ice Pack',
   chiller: 'Chiller / Kulkas',
   freezer_pintu: 'Freezer 1 Pintu',
   freezer_dalam: 'Freezer 2 Pintu / Deep',
@@ -34,6 +35,7 @@ const STORAGE_LABELS = {
 
 const ACTIVITY_META = {
   breastfeed: { label: 'Menyusu', icon: Baby, tone: 'coral' },
+  pumping: { label: 'Pumping', icon: Droplets, tone: 'teal' },
   asip: { label: 'ASI Perah (ASIP)', icon: Droplets, tone: 'teal' },
   formula: { label: 'Sufor', icon: Milk, tone: 'amber' },
   sleep: { label: 'Tidur', icon: Moon, tone: 'slate' },
@@ -41,6 +43,37 @@ const ACTIVITY_META = {
   temperature: { label: 'Suhu', icon: Thermometer, tone: 'rose' },
   medicine: { label: 'Obat / Vitamin', icon: Pill, tone: 'teal' },
 };
+
+function formatRelative(iso, nowMs) {
+  if (!iso) return 'Belum tercatat';
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return '-';
+  const diffMin = Math.max(0, Math.floor((nowMs - t) / 60000));
+  if (diffMin < 1) return 'Baru saja';
+  if (diffMin < 60) return `${diffMin} mnt lalu`;
+  const h = Math.floor(diffMin / 60);
+  const m = diffMin % 60;
+  if (h < 24) return m > 0 ? `${h}j ${m}m lalu` : `${h} jam lalu`;
+  const d = Math.floor(h / 24);
+  return `${d} hari lalu`;
+}
+
+function getBatchExpiryInfo(batch, locations, nowMs) {
+  const loc = (locations || []).find((l) => l.code === batch.storage);
+  if (!loc || !batch.pumpedAt) return null;
+  const pumped = new Date(batch.pumpedAt).getTime();
+  if (Number.isNaN(pumped)) return null;
+  const remHours = (pumped + loc.maxHours * 3600000 - nowMs) / 3600000;
+  if (remHours <= 0) return { label: 'Lewat batas simpan', tone: 'rose' };
+  if (remHours <= loc.warnBeforeHours) {
+    const label = remHours < 24 ? `Sisa ±${Math.ceil(remHours)} jam` : `Sisa ±${Math.ceil(remHours / 24)} hari`;
+    return { label, tone: 'amber' };
+  }
+  return {
+    label: remHours < 48 ? `Aman (±${Math.floor(remHours)} jam)` : `Aman (±${Math.floor(remHours / 24)} hari)`,
+    tone: 'sage',
+  };
+}
 
 const VOLUME_PRESETS = [60, 90, 120, 150];
 
@@ -70,14 +103,17 @@ function readTimer(key) {
 }
 
 export function BabyDailySection({ child, nightMode = false, activeSection }) {
-  const { familyId, isOnline, toast, confirm } = useApp();
+  const { familyId, user, isOnline, toast, confirm } = useApp();
   const queryClient = useQueryClient();
   const today = todayKey();
   const [internalTab, setInternalTab] = useState('harian'); // 'harian' | 'asip'
   const subTab = activeSection || internalTab;
-  const [quickPanel, setQuickPanel] = useState(''); // '' | 'diaper' | 'asip' | 'formula' | 'temperature' | 'medicine'
+  const [quickPanel, setQuickPanel] = useState(''); // '' | 'diaper' | 'pumping' | 'asip' | 'formula' | 'temperature' | 'medicine'
   const [nowTs, setNowTs] = useState(() => Date.now());
   const [offlineTick, setOfflineTick] = useState(0);
+  const [addPumpedToStock, setAddPumpedToStock] = useState(true);
+  const [pumpStorage, setPumpStorage] = useState('chiller');
+  const [guideOpen, setGuideOpen] = useState(false);
 
   // Persistent timers per child
   const feedTimerKey = `ayfa_feed_timer_${child.id}`;
@@ -135,6 +171,16 @@ export function BabyDailySection({ child, nightMode = false, activeSection }) {
     enabled: Boolean(familyId && child.id),
   });
 
+  const { data: refData } = useQuery({
+    queryKey: ['siKecilReference'],
+    queryFn: () => api.get('/reference/si-kecil'),
+    staleTime: 1000 * 60 * 60,
+  });
+  const asipRef = refData?.asipStorage || null;
+  const partnerActiveTimers = (Array.isArray(child.activeTimers) ? child.activeTimers : []).filter(
+    (t) => t.startedBy && t.startedBy !== user?.uid
+  );
+
   const offlineItems = getChildOfflineQueue(child.id);
   void offlineTick;
 
@@ -185,10 +231,18 @@ export function BabyDailySection({ child, nightMode = false, activeSection }) {
 
   // --- Persistent Timers ---
   const startFeedTimer = (side) => {
-    const next = { side, startedAtMs: Date.now() };
+    const startedAtMs = Date.now();
+    const next = { side, startedAtMs };
     localStorage.setItem(feedTimerKey, JSON.stringify(next));
     setFeedTimer(next);
-    setNowTs(Date.now());
+    setNowTs(startedAtMs);
+    if (isOnline) {
+      api.post(`/families/${familyId}/children/${child.id}/timers/start`, {
+        kind: 'breastfeed',
+        side,
+        startedAt: new Date(startedAtMs).toISOString(),
+      }).then(() => queryClient.invalidateQueries({ queryKey: ['children', familyId] })).catch(() => {});
+    }
   };
 
   const switchFeedSide = () => {
@@ -214,14 +268,26 @@ export function BabyDailySection({ child, nightMode = false, activeSection }) {
     if (ok) {
       localStorage.removeItem(feedTimerKey);
       setFeedTimer(null);
+      if (isOnline) {
+        api.post(`/families/${familyId}/children/${child.id}/timers/stop`, { kind: 'breastfeed' })
+          .then(() => queryClient.invalidateQueries({ queryKey: ['children', familyId] }))
+          .catch(() => {});
+      }
     }
   };
 
   const startSleepTimer = () => {
-    const next = { startedAtMs: Date.now() };
+    const startedAtMs = Date.now();
+    const next = { startedAtMs };
     localStorage.setItem(sleepTimerKey, JSON.stringify(next));
     setSleepTimer(next);
-    setNowTs(Date.now());
+    setNowTs(startedAtMs);
+    if (isOnline) {
+      api.post(`/families/${familyId}/children/${child.id}/timers/start`, {
+        kind: 'sleep',
+        startedAt: new Date(startedAtMs).toISOString(),
+      }).then(() => queryClient.invalidateQueries({ queryKey: ['children', familyId] })).catch(() => {});
+    }
   };
 
   const stopAndSaveSleep = async () => {
@@ -239,6 +305,11 @@ export function BabyDailySection({ child, nightMode = false, activeSection }) {
     if (ok) {
       localStorage.removeItem(sleepTimerKey);
       setSleepTimer(null);
+      if (isOnline) {
+        api.post(`/families/${familyId}/children/${child.id}/timers/stop`, { kind: 'sleep' })
+          .then(() => queryClient.invalidateQueries({ queryKey: ['children', familyId] }))
+          .catch(() => {});
+      }
     }
   };
 
@@ -336,6 +407,47 @@ export function BabyDailySection({ child, nightMode = false, activeSection }) {
 
       {subTab === 'harian' ? (
         <>
+          {/* Live Partner Timer Banner */}
+          {partnerActiveTimers.length > 0 && (
+            <Card className="p-3 border-coral/50 bg-coral-soft/45 dark:bg-coral/15 space-y-1">
+              {partnerActiveTimers.map((t) => (
+                <p key={`${t.kind}-${t.startedBy}`} className="text-xs font-bold text-coral-dark dark:text-coral flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-coral animate-ping inline-block" />
+                  <span>
+                    {t.startedByName} sedang menjalankan timer{' '}
+                    {t.kind === 'breastfeed' ? `menyusu (${t.side === 'right' ? 'Kanan' : 'Kiri'})` : 'tidur'} sejak{' '}
+                    {formatTimeShort(t.startedAt)}
+                  </span>
+                </p>
+              ))}
+            </Card>
+          )}
+
+          {/* Terakhir Menyusu / Ganti Popok / Tidur Bar */}
+          <div className="grid grid-cols-3 gap-2">
+            <Card className={`p-2.5 text-center ${dimCard}`}>
+              <p className={`text-[10px] font-semibold ${dimText}`}>Terakhir Menyusu</p>
+              <p className="text-[11px] font-extrabold truncate">{formatRelative(summary?.lastBreastfeedAt, nowTs)}</p>
+              <p className={`text-[9px] truncate ${dimText}`}>
+                {summary?.lastBreastfeedAt ? `${formatTimeShort(summary.lastBreastfeedAt)} • ${summary.lastBreastfeedBy || ''}` : '-'}
+              </p>
+            </Card>
+            <Card className={`p-2.5 text-center ${dimCard}`}>
+              <p className={`text-[10px] font-semibold ${dimText}`}>Ganti Popok</p>
+              <p className="text-[11px] font-extrabold truncate">{formatRelative(summary?.lastDiaperAt, nowTs)}</p>
+              <p className={`text-[9px] truncate ${dimText}`}>
+                {summary?.lastDiaperAt ? `${formatTimeShort(summary.lastDiaperAt)} • ${summary.lastDiaperBy || ''}` : '-'}
+              </p>
+            </Card>
+            <Card className={`p-2.5 text-center ${dimCard}`}>
+              <p className={`text-[10px] font-semibold ${dimText}`}>Terakhir Tidur</p>
+              <p className="text-[11px] font-extrabold truncate">{formatRelative(summary?.lastSleepAt, nowTs)}</p>
+              <p className={`text-[9px] truncate ${dimText}`}>
+                {summary?.lastSleepAt ? `${formatTimeShort(summary.lastSleepAt)} • ${summary.lastSleepBy || ''}` : '-'}
+              </p>
+            </Card>
+          </div>
+
           {/* Ringkasan Harian */}
           <Card className={`p-3.5 space-y-2.5 ${dimCard}`}>
             <div className="flex items-center justify-between">
@@ -432,12 +544,13 @@ export function BabyDailySection({ child, nightMode = false, activeSection }) {
           </div>
 
           {/* 2-Tap Quick Log Grid */}
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-4 gap-2">
             {[
               { id: 'diaper', label: 'Popok', icon: Droplets, tone: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' },
+              { id: 'pumping', label: 'Pumping', icon: Droplets, tone: 'bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300' },
               { id: 'asip', label: 'ASIP', icon: Droplets, tone: 'bg-teal-soft text-teal-deep dark:bg-teal-deep/40 dark:text-teal-200' },
               { id: 'formula', label: 'Sufor', icon: Milk, tone: 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300' },
-              { id: 'sleep', label: sleepTimer ? 'Tidur...' : 'Mulai Tidur', icon: Moon, tone: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200' },
+              { id: 'sleep', label: sleepTimer ? 'Tidur...' : 'Tidur', icon: Moon, tone: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200' },
               { id: 'temperature', label: 'Suhu', icon: Thermometer, tone: 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300' },
               { id: 'medicine', label: 'Obat', icon: Pill, tone: 'bg-coral-soft text-coral-dark dark:bg-coral/20 dark:text-coral' },
             ].map(({ id, label, icon: Icon, tone }) => (
@@ -488,6 +601,66 @@ export function BabyDailySection({ child, nightMode = false, activeSection }) {
                   </Button>
                 ))}
               </div>
+            </Card>
+          )}
+
+          {quickPanel === 'pumping' && (
+            <Card className={`p-3.5 space-y-3 ${dimCard}`}>
+              <p className="text-xs font-bold">Catat Pumping (ASI Perah)</p>
+              <div className="grid grid-cols-4 gap-1.5">
+                {VOLUME_PRESETS.map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => setMlVal(v)}
+                    className={`min-h-[42px] rounded-xl text-xs font-bold border ${
+                      mlVal === v ? 'bg-teal-deep text-white border-teal-deep' : 'bg-white dark:bg-dark-bg border-slate-200 dark:border-dark-border'
+                    }`}
+                  >
+                    {v} ml
+                  </button>
+                ))}
+              </div>
+              <Input label="Volume Hasil Perah (ml)" type="number" value={mlVal} onChange={(e) => setMlVal(parseInt(e.target.value || '0', 10))} />
+              {isOnline && (
+                <>
+                  <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={addPumpedToStock}
+                      onChange={(e) => setAddPumpedToStock(e.target.checked)}
+                      className="w-4 h-4 accent-teal-deep rounded"
+                    />
+                    <span>Sekalian simpan ke Stok ASIP (FIFO)</span>
+                  </label>
+                  {addPumpedToStock && (
+                    <Select
+                      label="Lokasi Simpan"
+                      value={pumpStorage}
+                      onChange={(e) => setPumpStorage(e.target.value)}
+                      options={Object.entries(STORAGE_LABELS).map(([v, l]) => ({ value: v, label: l }))}
+                    />
+                  )}
+                </>
+              )}
+              <Button
+                disabled={busy || mlVal <= 0}
+                onClick={async () => {
+                  const ok = await logActivity({ kind: 'pumping', amountMl: mlVal, notes: quickNote }, `Pumping ${mlVal} ml tercatat!`);
+                  if (ok && isOnline && addPumpedToStock) {
+                    await api.post(`/families/${familyId}/children/${child.id}/milk-stock`, {
+                      pumpedAt: new Date().toISOString(),
+                      volumeMl: mlVal,
+                      storage: pumpStorage,
+                      notes: quickNote,
+                    }).catch(() => {});
+                    invalidateChildData();
+                  }
+                }}
+                className="w-full"
+              >
+                Simpan Pumping {mlVal} ml
+              </Button>
             </Card>
           )}
 
@@ -601,7 +774,7 @@ export function BabyDailySection({ child, nightMode = false, activeSection }) {
                   const Icon = meta.icon;
                   let detail = '';
                   if (a.kind === 'breastfeed') detail = `${a.side === 'left' ? 'Kiri' : 'Kanan'} • ${formatDuration(a.durationSec)}`;
-                  else if (a.kind === 'asip' || a.kind === 'formula') detail = `${a.amountMl} ml`;
+                  else if (a.kind === 'pumping' || a.kind === 'asip' || a.kind === 'formula') detail = `${a.amountMl} ml`;
                   else if (a.kind === 'sleep') detail = formatDuration(a.durationSec);
                   else if (a.kind === 'diaper') detail = a.diaperType === 'both' ? 'Pipis & BAB' : a.diaperType === 'dirty' ? 'BAB' : 'Pipis';
                   else if (a.kind === 'temperature') detail = `${a.tempC}°C`;
@@ -668,6 +841,7 @@ export function BabyDailySection({ child, nightMode = false, activeSection }) {
             milkStock.map((b) => {
               const isOldest = b.id === oldestBatchId;
               const isUsed = b.status !== 'available' || b.remainingMl <= 0;
+              const expiry = !isUsed ? getBatchExpiryInfo(b, asipRef?.locations, nowTs) : null;
               return (
                 <Card
                   key={b.id}
@@ -681,6 +855,7 @@ export function BabyDailySection({ child, nightMode = false, activeSection }) {
                         {b.remainingMl} / {b.volumeMl} ml
                       </p>
                       {isOldest && <Badge tone="coral">Pakai Dulu (FIFO)</Badge>}
+                      {expiry && <Badge tone={expiry.tone}>{expiry.label}</Badge>}
                       {isUsed && <Badge tone="slate">Habis</Badge>}
                     </div>
                     <p className={`text-[11px] truncate ${dimText}`}>
@@ -698,13 +873,38 @@ export function BabyDailySection({ child, nightMode = false, activeSection }) {
             })
           )}
 
-          <Card className={`p-3.5 text-[11px] space-y-1 ${dimCard}`}>
-            <p className="font-bold">Panduan Umum Penyimpanan ASIP</p>
-            <p className={dimText}>• Suhu ruang (sejuk): s/d 4 jam • Chiller (4°C): s/d 4 hari</p>
-            <p className={dimText}>• Freezer 1 pintu: ±2 minggu • Freezer 2 pintu / deep: 3–6 bulan</p>
-            <p className="text-[10px] text-slate-400 pt-1">
-              Sumber referensi umum: Kemenkes RI / IDAI / CDC (diverifikasi Des 2026). Selalu gunakan prinsip FIFO (paling lama dulu) dan cek aroma/tampilan sebelum diberikan.
-            </p>
+          <Card className={`p-3.5 text-[11px] space-y-2 ${dimCard}`}>
+            <button
+              type="button"
+              onClick={() => setGuideOpen((v) => !v)}
+              className="w-full flex items-center justify-between font-bold text-left"
+            >
+              <span>Panduan Resmi Batas Simpan ASIP (CDC & IDAI)</span>
+              <Badge tone="sage">{guideOpen ? 'Tutup' : 'Lihat'}</Badge>
+            </button>
+            {asipRef ? (
+              <>
+                <div className="space-y-1">
+                  {(asipRef.locations || []).map((loc) => (
+                    <p key={loc.code} className={dimText}>
+                      • <strong>{loc.label}</strong> ({loc.temperature}): {loc.idealLabel}
+                    </p>
+                  ))}
+                </div>
+                {guideOpen && (
+                  <div className="pt-2 border-t border-slate-200/60 dark:border-dark-border space-y-1">
+                    {(asipRef.handlingTips || []).map((tip, idx) => (
+                      <p key={idx} className={dimText}>- {tip}</p>
+                    ))}
+                  </div>
+                )}
+                <p className="text-[10px] text-slate-400 pt-1">
+                  Sumber: {asipRef.source} ({asipRef.version}, diverifikasi {asipRef.verifiedDate}). {asipRef.disclaimer}
+                </p>
+              </>
+            ) : (
+              <p className={dimText}>Memuat panduan penyimpanan ASIP resmi...</p>
+            )}
           </Card>
         </div>
       )}

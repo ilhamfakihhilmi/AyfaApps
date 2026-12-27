@@ -131,6 +131,19 @@ type Store interface {
 	ListChildDocuments(ctx context.Context, familyID, childID string, includeDeleted bool) ([]domain.ChildDocument, error)
 	SaveChildDocument(ctx context.Context, familyID, childID string, doc *domain.ChildDocument, actor *domain.Member, action string) error
 
+	// Si Kecil (Tahap 3: Reminders & Private User Notifications/Devices)
+	ListChildReminders(ctx context.Context, familyID, childID string, includeDeleted bool) ([]domain.ChildReminder, error)
+	GetChildReminder(ctx context.Context, familyID, childID, reminderID string) (*domain.ChildReminder, error)
+	SaveChildReminder(ctx context.Context, familyID, childID string, rem *domain.ChildReminder, actor *domain.Member, action string) error
+	GetNotificationPrefs(ctx context.Context, uid string) (*domain.NotificationPreferences, error)
+	SaveNotificationPrefs(ctx context.Context, uid string, prefs *domain.NotificationPreferences) error
+	ListDeviceTokens(ctx context.Context, uid string) ([]domain.DeviceToken, error)
+	SaveDeviceToken(ctx context.Context, uid string, dt *domain.DeviceToken) error
+	DeleteDeviceToken(ctx context.Context, uid, deviceID string) error
+	ListNotifications(ctx context.Context, uid string, limit int) ([]domain.InAppNotification, error)
+	GetNotification(ctx context.Context, uid, notifID string) (*domain.InAppNotification, error)
+	SaveNotification(ctx context.Context, uid string, n *domain.InAppNotification) error
+
 	// Private (strictly scoped to owner uid)
 	ListPrivateItems(ctx context.Context, uid string) ([]domain.PrivateItem, error)
 	SavePrivateItem(ctx context.Context, uid string, item *domain.PrivateItem) error

@@ -94,3 +94,50 @@ registerRoute(
     plugins: [new ExpirationPlugin({ maxEntries: 60, maxAgeSeconds: 60 * 30 })],
   })
 );
+
+// Push notifications with non-sensitive lock-screen text and Sudah / Tunda 15m actions
+self.addEventListener('push', (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch {
+    payload = { title: 'AyFa • Si Kecil', body: 'Ada pembaruan baru di ruang keluarga.' };
+  }
+  const data = payload.data || {};
+  const title = payload.notification?.title || payload.title || 'AyFa • Si Kecil';
+  const body = payload.notification?.body || payload.body || 'Ada pembaruan baru di ruang keluarga.';
+  const options = {
+    body,
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+    data,
+    tag: data.reminderId || data.notifId || 'ayfa-sikecil',
+  };
+  if (data.actions === 'done,snooze') {
+    options.actions = [
+      { action: 'done', title: 'Sudah' },
+      { action: 'snooze', title: 'Tunda 15 menit' },
+    ];
+  }
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const data = event.notification.data || {};
+  const params = new URLSearchParams();
+  if (data.notifId) params.set('notifId', data.notifId);
+  if (event.action) params.set('action', event.action);
+  const targetUrl = `/si-kecil${params.toString() ? `?${params.toString()}` : ''}`;
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          client.navigate?.(targetUrl);
+          return client.focus();
+        }
+      }
+      return self.clients.openWindow?.(targetUrl);
+    })
+  );
+});

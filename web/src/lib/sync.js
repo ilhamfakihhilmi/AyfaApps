@@ -43,6 +43,8 @@ export function useFamilyRealtimeSync({ familyId, authToken, currentUid, onPartn
       queryClient.invalidateQueries({ queryKey: ['childHealth', familyId] });
       queryClient.invalidateQueries({ queryKey: ['childDocuments', familyId] });
       queryClient.invalidateQueries({ queryKey: ['childExpenses', familyId] });
+      queryClient.invalidateQueries({ queryKey: ['childReminders', familyId] });
+      queryClient.invalidateQueries({ queryKey: ['notifications'] });
       queryClient.invalidateQueries({ queryKey: ['members', familyId] });
       queryClient.invalidateQueries({ queryKey: ['invites', familyId] });
       queryClient.invalidateQueries({ queryKey: ['trash', familyId] });
@@ -58,6 +60,18 @@ export function useFamilyRealtimeSync({ familyId, authToken, currentUid, onPartn
           () => {}
         )
       );
+      if (currentUid) {
+        unsubs.push(
+          onSnapshot(
+            collection(db, 'users', currentUid, 'private', 'inbox', 'items'),
+            () => {
+              queryClient.invalidateQueries({ queryKey: ['notifications'] });
+              queryClient.invalidateQueries({ queryKey: ['childReminders', familyId] });
+            },
+            () => {}
+          )
+        );
+      }
       return () => unsubs.forEach((fn) => fn());
     }
 

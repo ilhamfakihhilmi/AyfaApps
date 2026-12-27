@@ -429,6 +429,7 @@ type Child struct {
 	Pregnancy         *PregnancyData          `json:"pregnancy,omitempty" firestore:"pregnancy"`
 	EmergencyContacts []ChildEmergencyContact `json:"emergencyContacts,omitempty" firestore:"emergencyContacts"`
 	Supplies          []ChildSupplyItem       `json:"supplies,omitempty" firestore:"supplies"`
+	ActiveTimers      []ChildActiveTimer      `json:"activeTimers,omitempty" firestore:"activeTimers"`
 	CreatedBy         string                  `json:"createdBy" firestore:"createdBy"`
 	CreatedAt        time.Time      `json:"createdAt" firestore:"createdAt"`
 	UpdatedAt        time.Time      `json:"updatedAt" firestore:"updatedAt"`
@@ -621,4 +622,92 @@ type ChildDocument struct {
 	CreatedAt     time.Time  `json:"createdAt" firestore:"createdAt"`
 	UpdatedAt     time.Time  `json:"updatedAt" firestore:"updatedAt"`
 	DeletedAt     *time.Time `json:"deletedAt,omitempty" firestore:"deletedAt"`
+}
+
+// --- Modul Si Kecil (Tahap 3: Notifikasi, Pengingat & Timer Aktif) ---
+
+type ChildActiveTimer struct {
+	Kind          string `json:"kind" firestore:"kind"` // breastfeed | sleep
+	Side          string `json:"side,omitempty" firestore:"side"`
+	StartedAt     string `json:"startedAt" firestore:"startedAt"` // RFC3339
+	StartedBy     string `json:"startedBy" firestore:"startedBy"`
+	StartedByName string `json:"startedByName" firestore:"startedByName"`
+}
+
+type ChildReminder struct {
+	ID                  string     `json:"id" firestore:"id"`
+	FamilyID            string     `json:"familyId" firestore:"familyId"`
+	ChildID             string     `json:"childId" firestore:"childId"`
+	Kind                string     `json:"kind" firestore:"kind"` // breastfeed | pumping | diaper | medicine | custom | immunization | checkup | growth
+	Title               string     `json:"title" firestore:"title"`
+	Notes               string     `json:"notes,omitempty" firestore:"notes"`
+	ScheduleMode        string     `json:"scheduleMode" firestore:"scheduleMode"` // interval | fixed_times | one_time
+	IntervalMinutes     int        `json:"intervalMinutes,omitempty" firestore:"intervalMinutes"`
+	FixedTimes          []string   `json:"fixedTimes,omitempty" firestore:"fixedTimes"` // ["08:00","20:00"]
+	NextTriggerAt       string     `json:"nextTriggerAt,omitempty" firestore:"nextTriggerAt"` // RFC3339
+	SnoozedUntil        string     `json:"snoozedUntil,omitempty" firestore:"snoozedUntil"`   // RFC3339
+	RecipientScope      string     `json:"recipientScope" firestore:"recipientScope"`         // self | partner | both
+	OwnerUID            string     `json:"ownerUid,omitempty" firestore:"ownerUid"`
+	Important           bool       `json:"important" firestore:"important"`
+	Enabled             bool       `json:"enabled" firestore:"enabled"`
+	AutoReschedule      bool       `json:"autoReschedule" firestore:"autoReschedule"`
+	ScheduleVersion     int64      `json:"scheduleVersion" firestore:"scheduleVersion"`
+	LastCompletedAt     string     `json:"lastCompletedAt,omitempty" firestore:"lastCompletedAt"`
+	LastCompletedBy     string     `json:"lastCompletedBy,omitempty" firestore:"lastCompletedBy"`
+	LastCompletedByName string     `json:"lastCompletedByName,omitempty" firestore:"lastCompletedByName"`
+	LastDispatchedKey   string     `json:"lastDispatchedKey,omitempty" firestore:"lastDispatchedKey"`
+	CloudTaskName       string     `json:"cloudTaskName,omitempty" firestore:"cloudTaskName"`
+	CreatedBy           string     `json:"createdBy" firestore:"createdBy"`
+	CreatedByName       string     `json:"createdByName" firestore:"createdByName"`
+	CreatedAt           time.Time  `json:"createdAt" firestore:"createdAt"`
+	UpdatedAt           time.Time  `json:"updatedAt" firestore:"updatedAt"`
+	DeletedAt           *time.Time `json:"deletedAt,omitempty" firestore:"deletedAt"`
+}
+
+type NotificationPreferences struct {
+	Enabled            bool            `json:"enabled" firestore:"enabled"`
+	Categories         map[string]bool `json:"categories" firestore:"categories"`
+	QuietHoursEnabled  bool            `json:"quietHoursEnabled" firestore:"quietHoursEnabled"`
+	QuietStart         string          `json:"quietStart" firestore:"quietStart"` // HH:MM
+	QuietEnd           string          `json:"quietEnd" firestore:"quietEnd"`     // HH:MM
+	Timezone           string          `json:"timezone" firestore:"timezone"`
+	LockScreenSafeText bool            `json:"lockScreenSafeText" firestore:"lockScreenSafeText"`
+	CoalesceWindowSec  int             `json:"coalesceWindowSec" firestore:"coalesceWindowSec"`
+	UpdatedAt          time.Time       `json:"updatedAt" firestore:"updatedAt"`
+}
+
+type DeviceToken struct {
+	DeviceID  string    `json:"deviceId" firestore:"deviceId"`
+	Token     string    `json:"token" firestore:"token"`
+	Platform  string    `json:"platform" firestore:"platform"` // web | ios_pwa | android_pwa
+	UserAgent string    `json:"userAgent,omitempty" firestore:"userAgent"`
+	CreatedAt time.Time `json:"createdAt" firestore:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt" firestore:"updatedAt"`
+}
+
+type InAppNotification struct {
+	ID             string            `json:"id" firestore:"id"`
+	UID            string            `json:"uid" firestore:"uid"`
+	FamilyID       string            `json:"familyId,omitempty" firestore:"familyId"`
+	ChildID        string            `json:"childId,omitempty" firestore:"childId"`
+	ReminderID     string            `json:"reminderId,omitempty" firestore:"reminderId"`
+	Category       string            `json:"category" firestore:"category"`
+	Title          string            `json:"title" firestore:"title"`
+	Body           string            `json:"body" firestore:"body"`
+	SafeLockTitle  string            `json:"safeLockTitle" firestore:"safeLockTitle"`
+	SafeLockBody   string            `json:"safeLockBody" firestore:"safeLockBody"`
+	ActorUID       string            `json:"actorUid,omitempty" firestore:"actorUid"`
+	ActorName      string            `json:"actorName,omitempty" firestore:"actorName"`
+	Important      bool              `json:"important" firestore:"important"`
+	ActionType     string            `json:"actionType,omitempty" firestore:"actionType"` // none | reminder_confirm | add_to_shopping
+	ActionPayload  map[string]string `json:"actionPayload,omitempty" firestore:"actionPayload"`
+	Status         string            `json:"status" firestore:"status"` // unread | read | done | snoozed | cancelled
+	CoalesceKey    string            `json:"coalesceKey,omitempty" firestore:"coalesceKey"`
+	EventCount     int               `json:"eventCount" firestore:"eventCount"`
+	EventSummaries []string          `json:"eventSummaries,omitempty" firestore:"eventSummaries"`
+	DedupeKey      string            `json:"dedupeKey,omitempty" firestore:"dedupeKey"`
+	ReadAt         *time.Time        `json:"readAt,omitempty" firestore:"readAt"`
+	ActedAt        *time.Time        `json:"actedAt,omitempty" firestore:"actedAt"`
+	CreatedAt      time.Time         `json:"createdAt" firestore:"createdAt"`
+	UpdatedAt      time.Time         `json:"updatedAt" firestore:"updatedAt"`
 }

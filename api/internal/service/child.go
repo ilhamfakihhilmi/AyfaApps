@@ -20,10 +20,15 @@ const maxChildPrivateImageLen = 650000
 type ChildService struct {
 	store   repository.Store
 	finance *FinanceService
+	notif   *NotificationService
 }
 
 func NewChildService(store repository.Store, finance *FinanceService) *ChildService {
 	return &ChildService{store: store, finance: finance}
+}
+
+func (s *ChildService) SetNotificationService(n *NotificationService) {
+	s.notif = n
 }
 
 // ComputeHPLFromHPHT applies the standard Naegele rule (HPHT + 280 days).
@@ -600,6 +605,7 @@ func (s *ChildService) DeletePregnancyVisit(ctx context.Context, familyID, child
 
 var validActivityKinds = map[string]bool{
 	"breastfeed":  true,
+	"pumping":     true,
 	"asip":        true,
 	"formula":     true,
 	"sleep":       true,
@@ -614,21 +620,34 @@ type DailyActivitySummary struct {
 	BreastfeedSec        int     `json:"breastfeedSec"`
 	LastBreastfeedSide   string  `json:"lastBreastfeedSide,omitempty"`
 	LastBreastfeedAt     string  `json:"lastBreastfeedAt,omitempty"`
+	LastBreastfeedBy     string  `json:"lastBreastfeedBy,omitempty"`
+	PumpingCount         int     `json:"pumpingCount"`
+	PumpingMl            int     `json:"pumpingMl"`
+	LastPumpingAt        string  `json:"lastPumpingAt,omitempty"`
+	LastPumpingBy        string  `json:"lastPumpingBy,omitempty"`
 	AsipMl               int     `json:"asipMl"`
 	FormulaMl            int     `json:"formulaMl"`
 	SleepCount           int     `json:"sleepCount"`
 	SleepSec             int     `json:"sleepSec"`
+	LastSleepAt          string  `json:"lastSleepAt,omitempty"`
+	LastSleepDurationSec int     `json:"lastSleepDurationSec,omitempty"`
+	LastSleepBy          string  `json:"lastSleepBy,omitempty"`
 	DiaperWet            int     `json:"diaperWet"`
 	DiaperDirty          int     `json:"diaperDirty"`
+	LastDiaperAt         string  `json:"lastDiaperAt,omitempty"`
+	LastDiaperType       string  `json:"lastDiaperType,omitempty"`
+	LastDiaperBy         string  `json:"lastDiaperBy,omitempty"`
 	LatestTempC          float64 `json:"latestTempC,omitempty"`
 	LatestTempAt         string  `json:"latestTempAt,omitempty"`
 	MedicineCount        int     `json:"medicineCount"`
 	TotalAvailableMilkMl int     `json:"totalAvailableMilkMl"`
 	AvailableMilkBatches int     `json:"availableMilkBatches"`
+	ExpiringMilkBatches  int     `json:"expiringMilkBatches"`
 }
 
 func (s *ChildService) CreateActivity(ctx context.Context, familyID, childID string, act *domain.ChildActivity, actor *domain.Member) (*domain.ChildActivity, bool, error) {
-	if _, err := s.store.GetChild(ctx, familyID, childID); err != nil {
+	ch, err := s.store.GetChild(ctx, familyID, childID)
+	if err != nil {
 		return nil, false, err
 	}
 	if !validActivityKinds[act.Kind] {
@@ -662,7 +681,70 @@ func (s *ChildService) CreateActivity(ctx context.Context, familyID, childID str
 	if err := s.store.SaveChildActivity(ctx, familyID, childID, act, actor, "create"); err != nil {
 		return nil, false, err
 	}
+	if s.notif != nil {
+		s.notif.NotifyPartnerActivity(ctx, familyID, ch, act, actor)
+	}
 	return act, false, nil
+}
+
+func (s *ChildService) StartChildTimer(ctx context.Context, familyID, childID, kind, side, startedAt string, actor *domain.Member) (*domain.Child, error) {
+	ch, err := s.store.GetChild(ctx, familyID, childID)
+	if err != nil {
+		return nil, err
+	}
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	if kind != "breastfeed" && kind != "sleep" {
+		return nil, errors.New("jenis timer tidak valid (gunakan breastfeed atau sleep)")
+	}
+	if kind == "breastfeed" && side != "left" && side != "right" {
+		side = "left"
+	}
+	if strings.TrimSpace(startedAt) == "" {
+		startedAt = time.Now().Format(time.RFC3339)
+	}
+	timer := domain.ChildActiveTimer{
+		Kind:          kind,
+		Side:          side,
+		StartedAt:     startedAt,
+		StartedBy:     actor.UID,
+		StartedByName: actor.DisplayName,
+	}
+	next := make([]domain.ChildActiveTimer, 0, len(ch.ActiveTimers)+1)
+	for _, t := range ch.ActiveTimers {
+		if t.Kind != kind {
+			next = append(next, t)
+		}
+	}
+	next = append(next, timer)
+	ch.ActiveTimers = next
+	ch.UpdatedAt = time.Now()
+	if err := s.store.SaveChild(ctx, familyID, ch, actor, "update"); err != nil {
+		return nil, err
+	}
+	if s.notif != nil {
+		s.notif.NotifyPartnerTimer(ctx, familyID, ch, timer, actor)
+	}
+	return ch, nil
+}
+
+func (s *ChildService) StopChildTimer(ctx context.Context, familyID, childID, kind string, actor *domain.Member) (*domain.Child, error) {
+	ch, err := s.store.GetChild(ctx, familyID, childID)
+	if err != nil {
+		return nil, err
+	}
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	next := make([]domain.ChildActiveTimer, 0, len(ch.ActiveTimers))
+	for _, t := range ch.ActiveTimers {
+		if t.Kind != kind {
+			next = append(next, t)
+		}
+	}
+	ch.ActiveTimers = next
+	ch.UpdatedAt = time.Now()
+	if err := s.store.SaveChild(ctx, familyID, ch, actor, "update"); err != nil {
+		return nil, err
+	}
+	return ch, nil
 }
 
 func (s *ChildService) SyncOfflineActivities(ctx context.Context, familyID, childID string, items []domain.ChildActivity, actor *domain.Member) (created []domain.ChildActivity, deduplicated int, errs []string) {
@@ -710,8 +792,34 @@ func (s *ChildService) ComputeDailySummary(ctx context.Context, familyID, childI
 		return nil, err
 	}
 	sum := &DailyActivitySummary{Date: dateStr}
-	// acts are sorted newest StartedAt first
+	// acts are sorted newest StartedAt first — capture latest across ALL dates for the summary bar
 	for _, a := range acts {
+		switch a.Kind {
+		case "breastfeed":
+			if sum.LastBreastfeedAt == "" {
+				sum.LastBreastfeedAt = a.StartedAt
+				sum.LastBreastfeedSide = a.Side
+				sum.LastBreastfeedBy = a.CreatedByName
+			}
+		case "pumping":
+			if sum.LastPumpingAt == "" {
+				sum.LastPumpingAt = a.StartedAt
+				sum.LastPumpingBy = a.CreatedByName
+			}
+		case "sleep":
+			if sum.LastSleepAt == "" {
+				sum.LastSleepAt = a.StartedAt
+				sum.LastSleepDurationSec = a.DurationSec
+				sum.LastSleepBy = a.CreatedByName
+			}
+		case "diaper":
+			if sum.LastDiaperAt == "" {
+				sum.LastDiaperAt = a.StartedAt
+				sum.LastDiaperType = a.DiaperType
+				sum.LastDiaperBy = a.CreatedByName
+			}
+		}
+
 		if !strings.HasPrefix(a.StartedAt, dateStr) {
 			continue
 		}
@@ -719,10 +827,9 @@ func (s *ChildService) ComputeDailySummary(ctx context.Context, familyID, childI
 		case "breastfeed":
 			sum.BreastfeedCount++
 			sum.BreastfeedSec += a.DurationSec
-			if sum.LastBreastfeedAt == "" {
-				sum.LastBreastfeedAt = a.StartedAt
-				sum.LastBreastfeedSide = a.Side
-			}
+		case "pumping":
+			sum.PumpingCount++
+			sum.PumpingMl += a.AmountMl
 		case "asip":
 			sum.AsipMl += a.AmountMl
 		case "formula":
@@ -746,10 +853,14 @@ func (s *ChildService) ComputeDailySummary(ctx context.Context, familyID, childI
 			sum.MedicineCount++
 		}
 	}
+	now := time.Now()
 	for _, b := range stocks {
 		if b.Status == "available" && b.RemainingMl > 0 {
 			sum.TotalAvailableMilkMl += b.RemainingMl
 			sum.AvailableMilkBatches++
+			if remHrs, warnHrs, _, ok := ComputeASIPRemainingHours(b, now); ok && remHrs <= float64(warnHrs) {
+				sum.ExpiringMilkBatches++
+			}
 		}
 	}
 	return sum, nil
@@ -762,7 +873,7 @@ func (s *ChildService) AddMilkStock(ctx context.Context, familyID, childID strin
 	if batch.VolumeMl <= 0 {
 		return nil, errors.New("volume ASIP harus lebih dari 0 ml")
 	}
-	if batch.Storage != "chiller" && batch.Storage != "freezer_pintu" && batch.Storage != "freezer_dalam" && batch.Storage != "suhu_ruang" {
+	if batch.Storage != "chiller" && batch.Storage != "cooler_bag" && batch.Storage != "freezer_pintu" && batch.Storage != "freezer_dalam" && batch.Storage != "suhu_ruang" {
 		batch.Storage = "chiller"
 	}
 	now := time.Now()

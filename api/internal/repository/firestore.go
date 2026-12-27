@@ -1348,3 +1348,136 @@ func (s *FirestoreStore) SaveChildDocument(ctx context.Context, familyID, childI
 	}
 	return err
 }
+
+// --- Si Kecil (Tahap 3: Reminders & Private User Notifications/Devices) ---
+
+func (s *FirestoreStore) ListChildReminders(ctx context.Context, familyID, childID string, includeDeleted bool) ([]domain.ChildReminder, error) {
+	col := s.famCol(familyID, "children").Doc(childID).Collection("reminders")
+	items, err := listAll[domain.ChildReminder](ctx, col)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.ChildReminder, 0, len(items))
+	for _, r := range items {
+		if includeDeleted || r.DeletedAt == nil {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Enabled != out[j].Enabled {
+			return out[i].Enabled
+		}
+		if out[i].NextTriggerAt != out[j].NextTriggerAt {
+			if out[i].NextTriggerAt == "" {
+				return false
+			}
+			if out[j].NextTriggerAt == "" {
+				return true
+			}
+			return out[i].NextTriggerAt < out[j].NextTriggerAt
+		}
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
+	return out, nil
+}
+
+func (s *FirestoreStore) GetChildReminder(ctx context.Context, familyID, childID, reminderID string) (*domain.ChildReminder, error) {
+	snap, err := s.famCol(familyID, "children").Doc(childID).Collection("reminders").Doc(reminderID).Get(ctx)
+	if err != nil {
+		return nil, mapNotFound(err)
+	}
+	var rem domain.ChildReminder
+	if err := snap.DataTo(&rem); err != nil {
+		return nil, err
+	}
+	if rem.DeletedAt != nil {
+		return nil, ErrNotFound
+	}
+	return &rem, nil
+}
+
+func (s *FirestoreStore) SaveChildReminder(ctx context.Context, familyID, childID string, rem *domain.ChildReminder, actor *domain.Member, action string) error {
+	col := s.famCol(familyID, "children").Doc(childID).Collection("reminders")
+	_, err := col.Doc(rem.ID).Set(ctx, rem)
+	if err == nil {
+		s.publish(familyID, "reminders", action, actor, fmt.Sprintf("Pengingat Si Kecil: %s", rem.Title))
+	}
+	return err
+}
+
+func (s *FirestoreStore) GetNotificationPrefs(ctx context.Context, uid string) (*domain.NotificationPreferences, error) {
+	snap, err := s.client.Collection("users").Doc(uid).Collection("private").Doc("notificationPrefs").Get(ctx)
+	if err != nil {
+		return nil, mapNotFound(err)
+	}
+	var prefs domain.NotificationPreferences
+	if err := snap.DataTo(&prefs); err != nil {
+		return nil, err
+	}
+	return &prefs, nil
+}
+
+func (s *FirestoreStore) SaveNotificationPrefs(ctx context.Context, uid string, prefs *domain.NotificationPreferences) error {
+	_, err := s.client.Collection("users").Doc(uid).Collection("private").Doc("notificationPrefs").Set(ctx, prefs)
+	return err
+}
+
+func (s *FirestoreStore) ListDeviceTokens(ctx context.Context, uid string) ([]domain.DeviceToken, error) {
+	col := s.client.Collection("users").Doc(uid).Collection("private").Doc("fcm").Collection("tokens")
+	items, err := listAll[domain.DeviceToken](ctx, col)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].UpdatedAt.After(items[j].UpdatedAt) })
+	return items, nil
+}
+
+func (s *FirestoreStore) SaveDeviceToken(ctx context.Context, uid string, dt *domain.DeviceToken) error {
+	col := s.client.Collection("users").Doc(uid).Collection("private").Doc("fcm").Collection("tokens")
+	_, err := col.Doc(dt.DeviceID).Set(ctx, dt)
+	return err
+}
+
+func (s *FirestoreStore) DeleteDeviceToken(ctx context.Context, uid, deviceID string) error {
+	col := s.client.Collection("users").Doc(uid).Collection("private").Doc("fcm").Collection("tokens")
+	_, err := col.Doc(deviceID).Delete(ctx)
+	if status.Code(err) == codes.NotFound {
+		return nil
+	}
+	return err
+}
+
+func (s *FirestoreStore) ListNotifications(ctx context.Context, uid string, limit int) ([]domain.InAppNotification, error) {
+	col := s.client.Collection("users").Doc(uid).Collection("private").Doc("inbox").Collection("items")
+	items, err := listAll[domain.InAppNotification](ctx, col)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].UpdatedAt.After(items[j].UpdatedAt) })
+	if limit > 0 && len(items) > limit {
+		items = items[:limit]
+	}
+	return items, nil
+}
+
+func (s *FirestoreStore) GetNotification(ctx context.Context, uid, notifID string) (*domain.InAppNotification, error) {
+	snap, err := s.client.Collection("users").Doc(uid).Collection("private").Doc("inbox").Collection("items").Doc(notifID).Get(ctx)
+	if err != nil {
+		return nil, mapNotFound(err)
+	}
+	var n domain.InAppNotification
+	if err := snap.DataTo(&n); err != nil {
+		return nil, err
+	}
+	return &n, nil
+}
+
+func (s *FirestoreStore) SaveNotification(ctx context.Context, uid string, n *domain.InAppNotification) error {
+	cp := *n
+	cp.UID = uid
+	_, err := s.client.Collection("users").Doc(uid).Collection("private").Doc("inbox").Collection("items").Doc(cp.ID).Set(ctx, &cp)
+	if err == nil && cp.FamilyID != "" {
+		s.publish(cp.FamilyID, "notifications", "update", nil, "")
+	}
+	return err
+}

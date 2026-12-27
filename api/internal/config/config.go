@@ -15,8 +15,9 @@ type Config struct {
 	AppMode              string // "dev" or "firebase"
 	DataFile             string
 	CORSOrigin           string
-	EncryptionKey        []byte
+	EncryptionKey           []byte
 	PrivateSessionSecret    string
+	CloudTasksSecret        string
 	FirebaseProjectID       string
 	FirebaseCredentialsJSON string
 	GeminiAPIKey            string
@@ -53,13 +54,19 @@ func Load() (*Config, error) {
 		sessionSecret = "ayfa-local-dev-private-session-secret"
 	}
 
+	cloudTasksSecret := strings.TrimSpace(os.Getenv("CLOUD_TASKS_SECRET"))
+	if cloudTasksSecret == "" && mode == "dev" {
+		cloudTasksSecret = sessionSecret
+	}
+
 	return &Config{
-		Port:                 getEnv("PORT", "8080"),
-		AppMode:              mode,
-		DataFile:             getEnv("DATA_FILE", "./data/ayfa-dev.json"),
-		CORSOrigin:           getEnv("CORS_ORIGIN", "http://localhost:5173"),
-		EncryptionKey:        encKey,
-		PrivateSessionSecret: sessionSecret,
+		Port:                    getEnv("PORT", "8080"),
+		AppMode:                 mode,
+		DataFile:                getEnv("DATA_FILE", "./data/ayfa-dev.json"),
+		CORSOrigin:              getEnv("CORS_ORIGIN", "http://localhost:5173"),
+		EncryptionKey:           encKey,
+		PrivateSessionSecret:    sessionSecret,
+		CloudTasksSecret:        cloudTasksSecret,
 		FirebaseProjectID:       strings.TrimSpace(os.Getenv("FIREBASE_PROJECT_ID")),
 		FirebaseCredentialsJSON: strings.TrimSpace(os.Getenv("FIREBASE_CREDENTIALS_JSON")),
 		GeminiAPIKey:            strings.TrimSpace(os.Getenv("GEMINI_API_KEY")),

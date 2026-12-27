@@ -11,6 +11,10 @@ import (
 )
 
 func BuildRouter(cfg *config.Config, store repository.Store, fbAuth *auth.Client) *gin.Engine {
+	return BuildRouterWithMessaging(cfg, store, fbAuth, nil)
+}
+
+func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth *auth.Client, pusher service.FCMPusher) *gin.Engine {
 	r := gin.New()
 	r.Use(gin.Recovery())
 	r.Use(middleware.CORS(cfg.CORSOrigin))
@@ -19,8 +23,12 @@ func BuildRouter(cfg *config.Config, store repository.Store, fbAuth *auth.Client
 	fam := service.NewFamilyService(store)
 	prv := service.NewPrivateService(store, cfg.EncryptionKey, cfg.PrivateSessionSecret)
 	tools := service.NewToolsService(store, fin, cfg.GeminiAPIKey)
+	notif := service.NewNotificationService(store, pusher)
 	child := service.NewChildService(store, fin)
+	child.SetNotificationService(notif)
 	h := NewAPIHandler(cfg.AppMode, store, fin, fam, prv, tools, child)
+	h.notif = notif
+	h.cloudTasksSecret = cfg.CloudTasksSecret
 
 	v1 := r.Group("/api/v1")
 	v1.GET("/health", h.Health)
@@ -29,6 +37,7 @@ func BuildRouter(cfg *config.Config, store repository.Store, fbAuth *auth.Client
 	v1.GET("/auth/dev-accounts", h.DevAccounts)
 	v1.POST("/auth/dev-register", h.DevRegister)
 	v1.POST("/auth/dev-login", h.DevLogin)
+	v1.POST("/internal/notifications/dispatch", h.InternalDispatchNotification)
 
 	authed := v1.Group("")
 	authed.Use(middleware.Auth(cfg.AppMode, fbAuth, store))
@@ -36,6 +45,14 @@ func BuildRouter(cfg *config.Config, store repository.Store, fbAuth *auth.Client
 	authed.PUT("/me/profile", h.UpdateProfile)
 	authed.PUT("/me/preferences", h.UpdatePreferences)
 	authed.POST("/me/password", h.UpdatePassword)
+	authed.GET("/notifications", h.ListNotifications)
+	authed.POST("/notifications/read-all", h.MarkAllNotificationsRead)
+	authed.POST("/notifications/:notifId/action", h.ActOnNotification)
+	authed.GET("/me/notification-prefs", h.GetNotificationPrefs)
+	authed.PUT("/me/notification-prefs", h.UpdateNotificationPrefs)
+	authed.GET("/me/devices", h.ListMyDevices)
+	authed.POST("/me/devices", h.RegisterMyDevice)
+	authed.DELETE("/me/devices/:deviceId", h.DeleteMyDevice)
 	authed.POST("/families", h.CreateFamily)
 	authed.POST("/invites/accept", h.AcceptInvite)
 
@@ -216,6 +233,16 @@ func BuildRouter(cfg *config.Config, store repository.Store, fbAuth *auth.Client
 	famGrp.GET("/children/:childId/expenses", h.ListChildExpenses)
 	famGrp.POST("/children/:childId/expenses", h.CreateChildExpense)
 	famGrp.GET("/children/:childId/export.pdf", h.ExportChildDoctorPDF)
+
+	// Si Kecil (Tahap 3: Notifikasi, Pengingat & Timer Aktif)
+	famGrp.GET("/children/:childId/reminders", h.ListChildReminders)
+	famGrp.POST("/children/:childId/reminders", h.CreateChildReminder)
+	famGrp.PUT("/children/:childId/reminders/:reminderId", h.UpdateChildReminder)
+	famGrp.DELETE("/children/:childId/reminders/:reminderId", h.DeleteChildReminder)
+	famGrp.POST("/children/:childId/reminders/:reminderId/action", h.ActOnChildReminder)
+	famGrp.POST("/children/:childId/timers/start", h.StartChildTimer)
+	famGrp.POST("/children/:childId/timers/stop", h.StopChildTimer)
+	famGrp.POST("/notifications/evaluate", h.EvaluateFamilyAlerts)
 
 	return r
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Baby,
+  Bell,
   ChevronLeft,
   FileDown,
   History,
@@ -10,7 +11,7 @@ import {
   SunMedium,
   Trash2,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useApp } from '../../app/AppContext';
 import { api } from '../../lib/api';
 import { formatDate, todayKey } from '../../lib/format';
@@ -25,11 +26,14 @@ import { MpasiSection } from './MpasiSection';
 import { MilestoneSection } from './MilestoneSection';
 import { HealthDocSection } from './HealthDocSection';
 import { ChildNeedsSection } from './ChildNeedsSection';
+import { RemindersSection } from './RemindersSection';
+import { NotificationCenterSheet } from './NotificationCenterSheet';
 import { computeChildAgeLabel, computeHPLFromHPHT, computePregnancyStats } from './siKecilUtils';
 
 export function SiKecilPage() {
   const { familyId, toast, confirm } = useApp();
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const { data: children = [], isLoading } = useQuery({
     queryKey: ['children', familyId],
@@ -37,13 +41,48 @@ export function SiKecilPage() {
     enabled: Boolean(familyId),
   });
 
+  const { data: notifSummary } = useQuery({
+    queryKey: ['notifications'],
+    queryFn: () => api.get('/notifications?limit=20'),
+    enabled: Boolean(familyId),
+  });
+  const unreadNotifCount = notifSummary?.unreadCount || 0;
+
   const [selectedId, setSelectedId] = useState('');
   const [addOpen, setAddOpen] = useState(false);
   const [editChildOpen, setEditChildOpen] = useState(false);
   const [bornOpen, setBornOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [babyTab, setBabyTab] = useState('harian'); // 'harian' | 'asip' | 'tumbuh' | 'imunisasi' | 'mpasi' | 'momen' | 'kesehatan' | 'dokumen' | 'kebutuhan'
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [highlightNotifId, setHighlightNotifId] = useState('');
+  const [pregTab, setPregTab] = useState('kehamilan'); // 'kehamilan' | 'pengingat'
+  const [babyTab, setBabyTab] = useState('harian'); // 'harian' | 'asip' | 'pengingat' | 'tumbuh' | 'imunisasi' | 'mpasi' | 'momen' | 'kesehatan' | 'dokumen' | 'kebutuhan'
   const [pdfBusy, setPdfBusy] = useState(false);
+
+  // Auto-open notification confirmation screen when clicked from push notification
+  useEffect(() => {
+    const nid = searchParams.get('notifId');
+    if (nid) {
+      setHighlightNotifId(nid);
+      setNotifOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('notifId');
+      next.delete('action');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+
+  // Throttled smart alert evaluation on Si Kecil mount (every 5 minutes)
+  useEffect(() => {
+    if (!familyId) return;
+    const key = `ayfa_eval_alerts_${familyId}`;
+    const last = parseInt(sessionStorage.getItem(key) || '0', 10);
+    if (Date.now() - last < 5 * 60 * 1000) return;
+    sessionStorage.setItem(key, String(Date.now()));
+    api.post(`/families/${familyId}/notifications/evaluate`, {})
+      .then(() => queryClient.invalidateQueries({ queryKey: ['notifications'] }))
+      .catch(() => {});
+  }, [familyId, queryClient]);
 
   const handleExportPDF = async () => {
     if (!activeChild) return;
@@ -242,6 +281,24 @@ export function SiKecilPage() {
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
+            onClick={() => setNotifOpen(true)}
+            title="Pusat Notifikasi"
+            aria-label="Pusat Notifikasi"
+            className={`relative w-10 h-10 rounded-xl flex items-center justify-center border transition-colors ${
+              nightMode
+                ? 'bg-amber-900/30 border-amber-700/50 text-amber-200'
+                : 'bg-white dark:bg-dark-card border-slate-200/70 dark:border-dark-border text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <Bell className="w-4 h-4" />
+            {unreadNotifCount > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-coral text-white text-[10px] font-extrabold flex items-center justify-center shadow">
+                {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
             onClick={toggleNightMode}
             title="Mode Malam Redup"
             aria-label="Mode Malam Redup"
@@ -296,11 +353,34 @@ export function SiKecilPage() {
           </div>
 
           {activeChild?.mode === 'pregnancy' ? (
-            <PregnancySection
-              child={activeChild}
-              onOpenBorn={openBorn}
-              onEditHPL={openEdit}
-            />
+            <div className="space-y-3.5">
+              <div className={`grid grid-cols-2 gap-1.5 p-1 rounded-xl border ${nightMode ? 'bg-[#121619] border-amber-900/30' : 'bg-white dark:bg-dark-card border-slate-200/70 dark:border-dark-border'}`}>
+                {[
+                  { id: 'kehamilan', label: 'Kehamilan' },
+                  { id: 'pengingat', label: 'Pengingat' },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setPregTab(t.id)}
+                    className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors ${
+                      pregTab === t.id ? 'bg-teal-deep text-white' : nightMode ? 'text-amber-200/75' : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+              {pregTab === 'pengingat' ? (
+                <RemindersSection child={activeChild} nightMode={nightMode} />
+              ) : (
+                <PregnancySection
+                  child={activeChild}
+                  onOpenBorn={openBorn}
+                  onEditHPL={openEdit}
+                />
+              )}
+            </div>
           ) : activeChild ? (
             <div className="space-y-4">
               {/* Baby/Toddler Profile Header */}
@@ -359,11 +439,12 @@ export function SiKecilPage() {
                 </div>
               </div>
 
-              {/* Bayi/Balita scrollable 9-tab navigation */}
+              {/* Bayi/Balita scrollable 10-tab navigation */}
               <div className={`flex gap-1.5 overflow-x-auto no-scrollbar p-1 rounded-xl border ${nightMode ? 'bg-[#121619] border-amber-900/30' : 'bg-white dark:bg-dark-card border-slate-200/70 dark:border-dark-border'}`}>
                 {[
                   { id: 'harian', label: 'Harian' },
                   { id: 'asip', label: 'ASIP' },
+                  { id: 'pengingat', label: 'Pengingat' },
                   { id: 'tumbuh', label: 'Tumbuh' },
                   { id: 'imunisasi', label: 'Imunisasi' },
                   { id: 'mpasi', label: 'MPASI' },
@@ -388,6 +469,9 @@ export function SiKecilPage() {
               {/* Active Baby Section */}
               {(babyTab === 'harian' || babyTab === 'asip') && (
                 <BabyDailySection child={activeChild} nightMode={nightMode} activeSection={babyTab} />
+              )}
+              {babyTab === 'pengingat' && (
+                <RemindersSection child={activeChild} nightMode={nightMode} />
               )}
               {babyTab === 'tumbuh' && (
                 <GrowthSection child={activeChild} nightMode={nightMode} />
@@ -565,6 +649,15 @@ export function SiKecilPage() {
           <PregnancySection child={activeChild} readOnly />
         )}
       </BottomSheet>
+
+      <NotificationCenterSheet
+        open={notifOpen}
+        onClose={() => {
+          setNotifOpen(false);
+          setHighlightNotifId('');
+        }}
+        highlightNotifId={highlightNotifId}
+      />
     </div>
   );
 }

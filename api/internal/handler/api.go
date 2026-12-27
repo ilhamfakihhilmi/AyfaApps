@@ -19,13 +19,15 @@ import (
 )
 
 type APIHandler struct {
-	appMode string
-	store   repository.Store
-	finance *service.FinanceService
-	family  *service.FamilyService
-	private *service.PrivateService
-	tools   *service.ToolsService
-	child   *service.ChildService
+	appMode          string
+	cloudTasksSecret string
+	store            repository.Store
+	finance          *service.FinanceService
+	family           *service.FamilyService
+	private          *service.PrivateService
+	tools            *service.ToolsService
+	child            *service.ChildService
+	notif            *service.NotificationService
 }
 
 func NewAPIHandler(

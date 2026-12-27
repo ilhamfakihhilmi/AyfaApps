@@ -1,0 +1,67 @@
+{
+  "source": "CDC (Proper Storage and Preparation of Breast Milk) & IDAI (Penyimpanan ASI Perah)",
+  "version": "CDC 2024 / IDAI",
+  "verifiedDate": "2026-12-27",
+  "disclaimer": "Panduan penyimpanan ASIP ini berlaku untuk bayi sehat cukup bulan sesuai referensi resmi CDC & IDAI. Untuk bayi prematur atau kondisi medis khusus, konsultasikan dengan dokter anak. Aplikasi hanya mencatat dan mengingatkan.",
+  "locations": [
+    {
+      "code": "suhu_ruang",
+      "label": "Suhu Ruang",
+      "temperature": "<= 25°C",
+      "idealLabel": "Maks. 4 jam",
+      "maxHours": 4,
+      "acceptableMaxHours": 4,
+      "warnBeforeHours": 1,
+      "notes": "Di iklim tropis Indonesia, batasi maksimal 4 jam; segera dinginkan jika tidak langsung diminum."
+    },
+    {
+      "code": "cooler_bag",
+      "label": "Cooler Bag + Ice Pack",
+      "temperature": "Dengan ice pack beku",
+      "idealLabel": "Maks. 24 jam",
+      "maxHours": 24,
+      "acceptableMaxHours": 24,
+      "warnBeforeHours": 4,
+      "notes": "Pastikan ice pack menempel wadah dan tas tertutup rapat; segera pindahkan ke kulkas/freezer saat tiba."
+    },
+    {
+      "code": "chiller",
+      "label": "Kulkas / Chiller",
+      "temperature": "<= 4°C",
+      "idealLabel": "Maks. 4 hari",
+      "maxHours": 96,
+      "acceptableMaxHours": 96,
+      "warnBeforeHours": 24,
+      "notes": "Simpan di bagian dalam kulkas (bukan di pintu) agar suhu stabil."
+    },
+    {
+      "code": "freezer_pintu",
+      "label": "Freezer 1 Pintu",
+      "temperature": "-15°C",
+      "idealLabel": "Maks. 2 minggu",
+      "maxHours": 336,
+      "acceptableMaxHours": 336,
+      "warnBeforeHours": 48,
+      "notes": "Freezer menyatu dengan kulkas utama cenderung sering dibuka-tutup."
+    },
+    {
+      "code": "freezer_dalam",
+      "label": "Freezer 2 Pintu / Deep Freezer",
+      "temperature": "-18°C s/d -20°C",
+      "idealLabel": "Ideal 6 bulan (maks. 12 bulan)",
+      "maxHours": 4320,
+      "acceptableMaxHours": 8760,
+      "warnBeforeHours": 168,
+      "notes": "6 bulan paling optimal; hingga 12 bulan masih dapat diterima bila suhu stabil <= -18°C. Jangan bekukan ulang ASIP yang sudah dicairkan."
+    }
+  ],
+  "handlingTips": [
+    "Terapkan prinsip FIFO (First In, First Out): selalu gunakan stok ASIP yang diperah paling lama terlebih dahulu.",
+    "Simpan di bagian dalam kulkas atau freezer (bukan di pintu) agar suhu tetap stabil.",
+    "Beri label tanggal dan jam perah pada setiap wadah atau kantong ASIP.",
+    "Sisakan ruang kosong sekitar 2,5 cm di bagian atas wadah sebelum membekukan karena volume ASIP akan mengembang.",
+    "Jangan mencairkan atau menghangatkan ASIP menggunakan microwave atau api langsung agar nutrisi tidak rusak dan tidak menimbulkan titik panas.",
+    "ASIP beku yang sudah dicairkan bertahan maksimal 24 jam di dalam kulkas dan tidak boleh dibekukan ulang.",
+    "Sisa ASIP yang sudah diminum bayi sebaiknya dihabiskan dalam 1–2 jam, lalu sisanya dibuang."
+  ]
+}

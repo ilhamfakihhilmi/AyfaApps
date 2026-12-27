@@ -46,6 +46,7 @@ type familyData struct {
 	ChildMilestones    map[string]map[string]domain.ChildMilestone     `json:"childMilestones,omitempty"`
 	ChildHealthRecords map[string]map[string]domain.ChildHealthRecord  `json:"childHealthRecords,omitempty"`
 	ChildDocuments     map[string]map[string]domain.ChildDocument      `json:"childDocuments,omitempty"`
+	ChildReminders     map[string]map[string]domain.ChildReminder      `json:"childReminders,omitempty"`
 }
 
 func newFamilyData(fam domain.Family) *familyData {
@@ -81,22 +82,29 @@ func newFamilyData(fam domain.Family) *familyData {
 		ChildMilestones:    make(map[string]map[string]domain.ChildMilestone),
 		ChildHealthRecords: make(map[string]map[string]domain.ChildHealthRecord),
 		ChildDocuments:     make(map[string]map[string]domain.ChildDocument),
+		ChildReminders:     make(map[string]map[string]domain.ChildReminder),
 	}
 }
 
 type memorySnapshot struct {
-	Users          map[string]domain.User                  `json:"users"`
-	PasswordHashes map[string]string                       `json:"passwordHashes,omitempty"`
-	Families       map[string]*familyData                  `json:"families"`
-	Private        map[string]map[string]domain.PrivateItem `json:"private"`
+	Users             map[string]domain.User                        `json:"users"`
+	PasswordHashes    map[string]string                             `json:"passwordHashes,omitempty"`
+	Families          map[string]*familyData                        `json:"families"`
+	Private           map[string]map[string]domain.PrivateItem      `json:"private"`
+	NotificationPrefs map[string]domain.NotificationPreferences     `json:"notificationPrefs,omitempty"`
+	DeviceTokens      map[string]map[string]domain.DeviceToken      `json:"deviceTokens,omitempty"`
+	Notifications     map[string]map[string]domain.InAppNotification `json:"notifications,omitempty"`
 }
 
 type MemoryStore struct {
-	mu       sync.RWMutex
-	dataFile string
-	users    map[string]domain.User
-	families map[string]*familyData
-	private  map[string]map[string]domain.PrivateItem
+	mu                sync.RWMutex
+	dataFile          string
+	users             map[string]domain.User
+	families          map[string]*familyData
+	private           map[string]map[string]domain.PrivateItem
+	notificationPrefs map[string]domain.NotificationPreferences
+	deviceTokens      map[string]map[string]domain.DeviceToken
+	notifications     map[string]map[string]domain.InAppNotification
 
 	subMu sync.RWMutex
 	subs  map[string]map[chan domain.SyncEvent]struct{}
@@ -104,11 +112,14 @@ type MemoryStore struct {
 
 func NewMemoryStore(dataFile string, seed bool) *MemoryStore {
 	s := &MemoryStore{
-		dataFile: dataFile,
-		users:    make(map[string]domain.User),
-		families: make(map[string]*familyData),
-		private:  make(map[string]map[string]domain.PrivateItem),
-		subs:     make(map[string]map[chan domain.SyncEvent]struct{}),
+		dataFile:          dataFile,
+		users:             make(map[string]domain.User),
+		families:          make(map[string]*familyData),
+		private:           make(map[string]map[string]domain.PrivateItem),
+		notificationPrefs: make(map[string]domain.NotificationPreferences),
+		deviceTokens:      make(map[string]map[string]domain.DeviceToken),
+		notifications:     make(map[string]map[string]domain.InAppNotification),
+		subs:              make(map[string]map[chan domain.SyncEvent]struct{}),
 	}
 	if dataFile != "" {
 		if err := s.loadFromFile(); err == nil && len(s.users) > 0 {
@@ -179,10 +190,22 @@ func (s *MemoryStore) loadFromFile() error {
 			if fd.ChildDocuments == nil {
 				fd.ChildDocuments = make(map[string]map[string]domain.ChildDocument)
 			}
+			if fd.ChildReminders == nil {
+				fd.ChildReminders = make(map[string]map[string]domain.ChildReminder)
+			}
 		}
 	}
 	if snap.Private != nil {
 		s.private = snap.Private
+	}
+	if snap.NotificationPrefs != nil {
+		s.notificationPrefs = snap.NotificationPrefs
+	}
+	if snap.DeviceTokens != nil {
+		s.deviceTokens = snap.DeviceTokens
+	}
+	if snap.Notifications != nil {
+		s.notifications = snap.Notifications
 	}
 	return nil
 }
@@ -198,10 +221,13 @@ func (s *MemoryStore) persistLocked() {
 		}
 	}
 	snap := memorySnapshot{
-		Users:          s.users,
-		PasswordHashes: pwHashes,
-		Families:       s.families,
-		Private:        s.private,
+		Users:             s.users,
+		PasswordHashes:    pwHashes,
+		Families:          s.families,
+		Private:           s.private,
+		NotificationPrefs: s.notificationPrefs,
+		DeviceTokens:      s.deviceTokens,
+		Notifications:     s.notifications,
 	}
 	raw, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
@@ -2035,5 +2061,201 @@ func (s *MemoryStore) SaveChildDocument(_ context.Context, familyID, childID str
 	s.persistLocked()
 	s.mu.Unlock()
 	s.publish(familyID, "documents", action, actor, fmt.Sprintf("Dokumen Si Kecil: %s", doc.Title))
+	return nil
+}
+
+// --- Si Kecil (Tahap 3: Reminders & Private User Notifications/Devices) ---
+
+func (s *MemoryStore) ListChildReminders(_ context.Context, familyID, childID string, includeDeleted bool) ([]domain.ChildReminder, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		return nil, err
+	}
+	byID := fd.ChildReminders[childID]
+	out := make([]domain.ChildReminder, 0, len(byID))
+	for _, r := range byID {
+		if includeDeleted || r.DeletedAt == nil {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Enabled != out[j].Enabled {
+			return out[i].Enabled
+		}
+		if out[i].NextTriggerAt != out[j].NextTriggerAt {
+			if out[i].NextTriggerAt == "" {
+				return false
+			}
+			if out[j].NextTriggerAt == "" {
+				return true
+			}
+			return out[i].NextTriggerAt < out[j].NextTriggerAt
+		}
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
+	return out, nil
+}
+
+func (s *MemoryStore) GetChildReminder(_ context.Context, familyID, childID, reminderID string) (*domain.ChildReminder, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		return nil, err
+	}
+	byID := fd.ChildReminders[childID]
+	if byID == nil {
+		return nil, ErrNotFound
+	}
+	rem, ok := byID[reminderID]
+	if !ok || rem.DeletedAt != nil {
+		return nil, ErrNotFound
+	}
+	cp := rem
+	return &cp, nil
+}
+
+func (s *MemoryStore) SaveChildReminder(_ context.Context, familyID, childID string, rem *domain.ChildReminder, actor *domain.Member, action string) error {
+	s.mu.Lock()
+	fd, err := s.getFamLocked(familyID)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	if fd.ChildReminders == nil {
+		fd.ChildReminders = make(map[string]map[string]domain.ChildReminder)
+	}
+	if fd.ChildReminders[childID] == nil {
+		fd.ChildReminders[childID] = make(map[string]domain.ChildReminder)
+	}
+	fd.ChildReminders[childID][rem.ID] = *rem
+	s.persistLocked()
+	s.mu.Unlock()
+	s.publish(familyID, "reminders", action, actor, fmt.Sprintf("Pengingat Si Kecil: %s", rem.Title))
+	return nil
+}
+
+func (s *MemoryStore) GetNotificationPrefs(_ context.Context, uid string) (*domain.NotificationPreferences, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	prefs, ok := s.notificationPrefs[uid]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	cp := prefs
+	if prefs.Categories != nil {
+		cp.Categories = make(map[string]bool, len(prefs.Categories))
+		for k, v := range prefs.Categories {
+			cp.Categories[k] = v
+		}
+	}
+	return &cp, nil
+}
+
+func (s *MemoryStore) SaveNotificationPrefs(_ context.Context, uid string, prefs *domain.NotificationPreferences) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.notificationPrefs == nil {
+		s.notificationPrefs = make(map[string]domain.NotificationPreferences)
+	}
+	cp := *prefs
+	if prefs.Categories != nil {
+		cp.Categories = make(map[string]bool, len(prefs.Categories))
+		for k, v := range prefs.Categories {
+			cp.Categories[k] = v
+		}
+	}
+	s.notificationPrefs[uid] = cp
+	s.persistLocked()
+	return nil
+}
+
+func (s *MemoryStore) ListDeviceTokens(_ context.Context, uid string) ([]domain.DeviceToken, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	byID := s.deviceTokens[uid]
+	out := make([]domain.DeviceToken, 0, len(byID))
+	for _, dt := range byID {
+		out = append(out, dt)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
+	return out, nil
+}
+
+func (s *MemoryStore) SaveDeviceToken(_ context.Context, uid string, dt *domain.DeviceToken) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.deviceTokens == nil {
+		s.deviceTokens = make(map[string]map[string]domain.DeviceToken)
+	}
+	if s.deviceTokens[uid] == nil {
+		s.deviceTokens[uid] = make(map[string]domain.DeviceToken)
+	}
+	s.deviceTokens[uid][dt.DeviceID] = *dt
+	s.persistLocked()
+	return nil
+}
+
+func (s *MemoryStore) DeleteDeviceToken(_ context.Context, uid, deviceID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if byID := s.deviceTokens[uid]; byID != nil {
+		delete(byID, deviceID)
+		s.persistLocked()
+	}
+	return nil
+}
+
+func (s *MemoryStore) ListNotifications(_ context.Context, uid string, limit int) ([]domain.InAppNotification, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	byID := s.notifications[uid]
+	out := make([]domain.InAppNotification, 0, len(byID))
+	for _, n := range byID {
+		out = append(out, n)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].UpdatedAt.After(out[j].UpdatedAt)
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (s *MemoryStore) GetNotification(_ context.Context, uid, notifID string) (*domain.InAppNotification, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	byID := s.notifications[uid]
+	if byID == nil {
+		return nil, ErrNotFound
+	}
+	n, ok := byID[notifID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	cp := n
+	return &cp, nil
+}
+
+func (s *MemoryStore) SaveNotification(_ context.Context, uid string, n *domain.InAppNotification) error {
+	s.mu.Lock()
+	if s.notifications == nil {
+		s.notifications = make(map[string]map[string]domain.InAppNotification)
+	}
+	if s.notifications[uid] == nil {
+		s.notifications[uid] = make(map[string]domain.InAppNotification)
+	}
+	cp := *n
+	cp.UID = uid
+	s.notifications[uid][cp.ID] = cp
+	famID := cp.FamilyID
+	s.persistLocked()
+	s.mu.Unlock()
+	if famID != "" {
+		s.publish(famID, "notifications", "update", nil, "")
+	}
 	return nil
 }
