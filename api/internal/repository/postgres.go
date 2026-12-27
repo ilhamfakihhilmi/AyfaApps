@@ -150,12 +150,12 @@ func NewPostgresStore(ctx context.Context, databaseURL string) (*PostgresStore, 
 	if err != nil {
 		return nil, fmt.Errorf("DATABASE_URL tidak valid: %w", err)
 	}
-	// Serverless-safe small pool + SimpleProtocol avoids prepared-statement collisions on PgBouncer/Neon pooler.
+	// Serverless-safe small pool + QueryExecModeExec (unnamed extended protocol) avoids prepared-statement collisions on Neon PgBouncer while binding types properly.
 	poolCfg.MaxConns = 4
 	poolCfg.MinConns = 0
 	poolCfg.MaxConnIdleTime = 2 * time.Minute
 	poolCfg.MaxConnLifetime = 15 * time.Minute
-	poolCfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
+	poolCfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
 
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
@@ -190,8 +190,18 @@ func (s *PostgresStore) Close() {
 func (s *PostgresStore) EnsureSchema(ctx context.Context) error {
 	schemaCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	_, err := s.pool.Exec(schemaCtx, postgresSchemaSQL)
-	return err
+	tx, err := s.pool.Begin(schemaCtx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(schemaCtx) }()
+	if _, err := tx.Exec(schemaCtx, `SELECT pg_advisory_xact_lock(734918201)`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(schemaCtx, postgresSchemaSQL); err != nil {
+		return err
+	}
+	return tx.Commit(schemaCtx)
 }
 
 func pgMapErr(err error) error {
@@ -204,8 +214,12 @@ func pgMapErr(err error) error {
 	return err
 }
 
-func pgMarshal(v any) ([]byte, error) {
-	return json.Marshal(v)
+func pgMarshal(v any) (string, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
 }
 
 func (s *PostgresStore) publish(familyID, collection, action string, actor *domain.Member, summary string) {

@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -31,6 +32,26 @@ func TestPostgresSchemaDefinition(t *testing.T) {
 		if !strings.Contains(postgresSchemaSQL, "CREATE TABLE IF NOT EXISTS "+tbl) {
 			t.Fatalf("missing CREATE TABLE statement for %q", tbl)
 		}
+	}
+}
+
+func TestPgMarshalReturnsJSONString(t *testing.T) {
+	var raw any
+	s, err := pgMarshal(map[string]any{"name": "Fakih&Intan", "ok": true})
+	if err != nil {
+		t.Fatalf("pgMarshal error: %v", err)
+	}
+	raw = s
+	str, ok := raw.(string)
+	if !ok {
+		t.Fatalf("expected string, got %T", raw)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(str), &decoded); err != nil {
+		t.Fatalf("invalid JSON string %q: %v", str, err)
+	}
+	if decoded["name"] != "Fakih&Intan" || decoded["ok"] != true {
+		t.Fatalf("unexpected decoded JSON: %+v", decoded)
 	}
 }
 
