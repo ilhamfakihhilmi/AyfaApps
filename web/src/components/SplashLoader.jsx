@@ -74,8 +74,10 @@ export function SplashLoader({ visible = true }) {
               <motion.div
                 initial={{ scale: 0.75, opacity: 0, rotate: -6 }}
                 animate={{ scale: 1, opacity: 1, rotate: 0 }}
+                whileTap={{ scale: 0.9, rotate: 4 }}
+                onClick={() => setMsgIdx((prev) => (prev + 1) % STATUS_MESSAGES.length)}
                 transition={{ type: 'spring', stiffness: 260, damping: 20 }}
-                className="relative rounded-[1.85rem] shadow-2xl shadow-teal-deep/25 dark:shadow-black/50"
+                className="relative rounded-[1.85rem] shadow-2xl shadow-teal-deep/25 dark:shadow-black/50 cursor-pointer"
               >
                 <svg width="92" height="92" viewBox="0 0 128 128" fill="none" aria-label="Logo AyFa">
                   {/* Teal base */}

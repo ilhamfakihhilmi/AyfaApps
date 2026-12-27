@@ -1,3 +1,7 @@
+import { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { CalendarDays, Heart, Sparkles, Wallet, Wrench } from 'lucide-react';
+
 export function Card({ children, className = '', onClick }) {
   const Tag = onClick ? 'button' : 'div';
   return (
@@ -25,19 +29,126 @@ export function SectionTitle({ title, subtitle, action }) {
 }
 
 export function Skeleton({ className = '' }) {
-  return <div className={`animate-pulse rounded-2xl bg-slate-200/70 dark:bg-slate-700/40 ${className}`} />;
+  return <div className={`ayfa-shimmer rounded-2xl ${className}`} />;
 }
 
-export function PageSkeleton() {
+const SKELETON_MESSAGES = [
+  'Menyiapkan data keluarga...',
+  'Menyinkronkan catatan terbaru...',
+  'Sebentar lagi siap...',
+];
+
+const SKELETON_TIPS = [
+  'Tip: Tekan tombol + lalu "Suara AI" untuk catat transaksi, agenda, atau servis.',
+  'Tip: Gunakan "Tempel Rekap WA" di Chat AI untuk banyak transaksi sekaligus.',
+  'Tip: Semua perubahan otomatis tersinkron ke perangkat pasangan.',
+];
+
+const SKELETON_ICONS = [Wallet, CalendarDays, Wrench, Heart, Sparkles];
+
+export function PageSkeleton({ variant = 'default' }) {
+  const [msgIdx, setMsgIdx] = useState(0);
+  const [tipIdx, setTipIdx] = useState(0);
+  const [iconIdx, setIconIdx] = useState(() => {
+    if (variant === 'calendar') return 1;
+    if (variant === 'maintenance') return 2;
+    if (variant === 'love') return 3;
+    return 0;
+  });
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      setMsgIdx((p) => (p + 1) % SKELETON_MESSAGES.length);
+    }, 1500);
+    return () => clearInterval(id);
+  }, []);
+
+  const ActiveIcon = SKELETON_ICONS[iconIdx % SKELETON_ICONS.length];
+
   return (
     <div className="space-y-4">
-      <Skeleton className="h-40 w-full" />
-      <div className="grid grid-cols-2 gap-3">
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.25 }}
+        className="rounded-2xl bg-white dark:bg-dark-card border border-slate-200/70 dark:border-dark-border shadow-soft p-5 flex flex-col items-center text-center gap-3 overflow-hidden relative"
+      >
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.88, rotate: 12 }}
+          onClick={() => {
+            setIconIdx((i) => (i + 1) % SKELETON_ICONS.length);
+            setMsgIdx((p) => (p + 1) % SKELETON_MESSAGES.length);
+          }}
+          aria-label="Ikon pemuatan interaktif"
+          className="relative w-14 h-14 flex items-center justify-center rounded-2xl bg-teal-soft/80 dark:bg-teal-deep/40 text-teal-deep dark:text-teal-200 cursor-pointer"
+        >
+          <motion.span
+            animate={{ rotate: 360 }}
+            transition={{ duration: 4, repeat: Infinity, ease: 'linear' }}
+            className="absolute -inset-1.5 rounded-[1.15rem] border-2 border-dashed border-coral/50 pointer-events-none"
+          />
+          <ActiveIcon className="w-6 h-6" />
+        </motion.button>
+
+        <div className="h-5 flex items-center justify-center overflow-hidden">
+          <AnimatePresence mode="wait">
+            <motion.p
+              key={msgIdx}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2 }}
+              className="text-xs font-bold text-teal-deep dark:text-teal-200"
+            >
+              {SKELETON_MESSAGES[msgIdx]}
+            </motion.p>
+          </AnimatePresence>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setTipIdx((t) => (t + 1) % SKELETON_TIPS.length)}
+          className="max-w-xs px-3 py-1.5 rounded-xl bg-cream dark:bg-dark-bg border border-slate-200/70 dark:border-dark-border text-[10px] font-medium text-slate-600 dark:text-slate-300 hover:border-teal-deep/40 transition-colors"
+        >
+          <AnimatePresence mode="wait">
+            <motion.span
+              key={tipIdx}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="block"
+            >
+              {SKELETON_TIPS[tipIdx]}
+            </motion.span>
+          </AnimatePresence>
+        </button>
+      </motion.div>
+
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.28, delay: 0.06 }}
+        className="grid grid-cols-2 gap-3"
+      >
         <Skeleton className="h-24" />
         <Skeleton className="h-24" />
-      </div>
-      <Skeleton className="h-28 w-full" />
-      <Skeleton className="h-36 w-full" />
+      </motion.div>
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.28, delay: 0.12 }}
+      >
+        <Skeleton className="h-28 w-full" />
+      </motion.div>
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.28, delay: 0.18 }}
+      >
+        <Skeleton className="h-36 w-full" />
+      </motion.div>
     </div>
   );
 }
@@ -74,7 +185,16 @@ export function ErrorState({ message = 'Terjadi kendala saat memuat data.', onRe
   );
 }
 
-export function Button({ children, variant = 'primary', className = '', type = 'button', ...props }) {
+export function Button({
+  children,
+  variant = 'primary',
+  className = '',
+  type = 'button',
+  loading = false,
+  loadingText = '',
+  disabled = false,
+  ...props
+}) {
   const styles = {
     primary: 'bg-teal-deep hover:bg-teal-mid text-white dark:bg-[#237B8E] dark:hover:bg-[#2b8fa5]',
     coral: 'bg-coral hover:bg-coral-dark text-white',
@@ -85,10 +205,24 @@ export function Button({ children, variant = 'primary', className = '', type = '
   return (
     <button
       type={type}
-      className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none min-h-[44px] ${styles[variant] || styles.primary} ${className}`}
+      disabled={disabled || loading}
+      className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all active:scale-[0.98] disabled:opacity-60 disabled:pointer-events-none min-h-[44px] ${
+        loading ? 'ayfa-btn-sheen' : ''
+      } ${styles[variant] || styles.primary} ${className}`}
       {...props}
     >
-      {children}
+      {loading ? (
+        <>
+          <span className="inline-flex items-center gap-1" aria-hidden="true">
+            <span className="ayfa-dot-wave" />
+            <span className="ayfa-dot-wave" />
+            <span className="ayfa-dot-wave" />
+          </span>
+          <span>{loadingText || children}</span>
+        </>
+      ) : (
+        children
+      )}
     </button>
   );
 }

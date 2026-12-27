@@ -119,8 +119,14 @@ export function VoiceCaptureBar({ open, autoStart = false, exampleHint = '', bus
       {listening ? (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-bold text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping inline-block" />
+            <p className="text-xs font-bold text-rose-700 dark:text-rose-300 flex items-center gap-2">
+              <span className="inline-flex items-end gap-[2px] h-4" aria-hidden="true">
+                <span className="ayfa-eq-bar h-3 bg-rose-500" />
+                <span className="ayfa-eq-bar h-4 bg-rose-500" />
+                <span className="ayfa-eq-bar h-2.5 bg-coral" />
+                <span className="ayfa-eq-bar h-4 bg-rose-500" />
+                <span className="ayfa-eq-bar h-3 bg-rose-400" />
+              </span>
               Mendengarkan (Bahasa Indonesia)...
             </p>
             <button
@@ -136,9 +142,18 @@ export function VoiceCaptureBar({ open, autoStart = false, exampleHint = '', bus
           </p>
         </div>
       ) : busy ? (
-        <div className="flex items-center gap-2 text-xs font-semibold text-teal-deep dark:text-teal-200 py-0.5">
-          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-          <span>Gemini AI sedang menganalisis suara...</span>
+        <div className="flex items-center gap-2.5 py-0.5">
+          <span className="inline-flex items-end gap-[2px] h-4 shrink-0" aria-hidden="true">
+            <span className="ayfa-eq-bar h-2.5 bg-teal-deep dark:bg-teal-300" />
+            <span className="ayfa-eq-bar h-4 bg-teal-mid dark:bg-teal-200" />
+            <span className="ayfa-eq-bar h-3 bg-coral" />
+            <span className="ayfa-eq-bar h-4 bg-teal-mid dark:bg-teal-200" />
+            <span className="ayfa-eq-bar h-2.5 bg-teal-deep dark:bg-teal-300" />
+          </span>
+          <span className="text-xs font-semibold text-teal-deep dark:text-teal-200">
+            Gemini AI sedang menganalisis suara...
+          </span>
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-coral ml-auto shrink-0" />
         </div>
       ) : appliedText ? (
         <div className="space-y-1.5">

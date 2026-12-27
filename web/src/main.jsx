@@ -14,6 +14,7 @@ import { BerduaPage } from './features/berdua/BerduaPage';
 import { PraktisPage } from './features/praktis/PraktisPage';
 import { SiKecilPage } from './features/sikecil/SiKecilPage';
 import { SplashLoader } from './components/SplashLoader';
+import { GlobalActivityLoader } from './components/GlobalActivityLoader';
 import './index.css';
 
 const queryClient = new QueryClient({
@@ -61,6 +62,7 @@ function ProtectedRoutes() {
           </Routes>
         )
       )}
+      <GlobalActivityLoader />
       <SplashLoader visible={showSplash} />
     </>
   );

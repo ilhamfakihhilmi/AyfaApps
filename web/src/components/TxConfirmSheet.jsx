@@ -206,8 +206,8 @@ export function TxConfirmSheet({ notif, onClose }) {
             >
               <X className="w-4 h-4" /> Tidak, Abaikan
             </Button>
-            <Button type="submit" disabled={busy} className="min-h-[44px] text-xs">
-              <Check className="w-4 h-4" /> {busy ? 'Menyimpan...' : 'Ya, Masukkan ke Rekap'}
+            <Button type="submit" loading={busy} loadingText="Menyimpan..." className="min-h-[44px] text-xs">
+              <Check className="w-4 h-4" /> Ya, Masukkan ke Rekap
             </Button>
           </div>
         </form>

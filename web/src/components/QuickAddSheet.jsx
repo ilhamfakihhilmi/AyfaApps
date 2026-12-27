@@ -681,8 +681,14 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
           {listening ? (
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-bold text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping inline-block" />
+                <p className="text-xs font-bold text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                  <span className="inline-flex items-end gap-[2px] h-4" aria-hidden="true">
+                    <span className="ayfa-eq-bar h-3 bg-rose-500" />
+                    <span className="ayfa-eq-bar h-4 bg-rose-500" />
+                    <span className="ayfa-eq-bar h-2.5 bg-coral" />
+                    <span className="ayfa-eq-bar h-4 bg-rose-500" />
+                    <span className="ayfa-eq-bar h-3 bg-rose-400" />
+                  </span>
                   Mendengarkan (Bahasa Indonesia)...
                 </p>
                 <button
@@ -700,9 +706,18 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
               </p>
             </div>
           ) : voiceBusy ? (
-            <div className="flex items-center gap-2 text-xs font-semibold text-teal-deep dark:text-teal-200 py-0.5">
-              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-              <span>Gemini AI sedang memilah maksud suara...</span>
+            <div className="flex items-center gap-2.5 py-0.5">
+              <span className="inline-flex items-end gap-[2px] h-4 shrink-0" aria-hidden="true">
+                <span className="ayfa-eq-bar h-2.5 bg-teal-deep dark:bg-teal-300" />
+                <span className="ayfa-eq-bar h-4 bg-teal-mid dark:bg-teal-200" />
+                <span className="ayfa-eq-bar h-3 bg-coral" />
+                <span className="ayfa-eq-bar h-4 bg-teal-mid dark:bg-teal-200" />
+                <span className="ayfa-eq-bar h-2.5 bg-teal-deep dark:bg-teal-300" />
+              </span>
+              <span className="text-xs font-semibold text-teal-deep dark:text-teal-200">
+                Gemini AI sedang memilah maksud suara...
+              </span>
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-coral ml-auto shrink-0" />
             </div>
           ) : voiceApplied ? (
             <div className="space-y-1.5">
@@ -974,8 +989,14 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
               />
             </div>
 
-            <Button type="submit" disabled={isSubmitting || transferDisabled} className="w-full">
-              {isSubmitting ? 'Menyimpan...' : isOnline ? 'Simpan Transaksi' : 'Simpan ke Antrean Offline'}
+            <Button
+              type="submit"
+              disabled={transferDisabled}
+              loading={isSubmitting}
+              loadingText="Menyimpan transaksi..."
+              className="w-full"
+            >
+              {isOnline ? 'Simpan Transaksi' : 'Simpan ke Antrean Offline'}
             </Button>
           </form>
         </>
@@ -1041,8 +1062,8 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
                 value={evForm.description}
                 onChange={(e) => setEvForm({ ...evForm, description: e.target.value })}
               />
-              <Button type="submit" disabled={submittingExtra} className="w-full">
-                {submittingExtra ? 'Menyimpan...' : 'Simpan Agenda'}
+              <Button type="submit" loading={submittingExtra} loadingText="Menyimpan agenda..." className="w-full">
+                Simpan Agenda
               </Button>
             </>
           )}
@@ -1078,8 +1099,8 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
                 value={taskForm.dueDate}
                 onChange={(e) => setTaskForm({ ...taskForm, dueDate: e.target.value })}
               />
-              <Button type="submit" disabled={submittingExtra} className="w-full">
-                {submittingExtra ? 'Menyimpan...' : 'Simpan To-Do'}
+              <Button type="submit" loading={submittingExtra} loadingText="Menyimpan To-Do..." className="w-full">
+                Simpan To-Do
               </Button>
             </>
           )}
@@ -1110,8 +1131,8 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
                 value={shopForm.estimatedPrice}
                 onChange={(v) => setShopForm({ ...shopForm, estimatedPrice: v })}
               />
-              <Button type="submit" disabled={submittingExtra} className="w-full">
-                {submittingExtra ? 'Menyimpan...' : 'Simpan ke Daftar Belanja'}
+              <Button type="submit" loading={submittingExtra} loadingText="Menyimpan belanja..." className="w-full">
+                Simpan ke Daftar Belanja
               </Button>
             </>
           )}
@@ -1209,12 +1230,10 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
                   )}
                 </div>
               )}
-              <Button type="submit" disabled={submittingExtra} className="w-full">
-                {submittingExtra
-                  ? 'Menyimpan...'
-                  : alsoRecordFinance && logForm.costAmount > 0
-                    ? 'Simpan Servis & Pengeluaran'
-                    : 'Simpan Riwayat Servis'}
+              <Button type="submit" loading={submittingExtra} loadingText="Menyimpan servis..." className="w-full">
+                {alsoRecordFinance && logForm.costAmount > 0
+                  ? 'Simpan Servis & Pengeluaran'
+                  : 'Simpan Riwayat Servis'}
               </Button>
             </>
           )}
@@ -1261,8 +1280,8 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
                 value={homeForm.note}
                 onChange={(e) => setHomeForm({ ...homeForm, note: e.target.value })}
               />
-              <Button type="submit" disabled={submittingExtra} className="w-full">
-                {submittingExtra ? 'Menyimpan...' : 'Simpan Perawatan Rumah'}
+              <Button type="submit" loading={submittingExtra} loadingText="Menyimpan perawatan..." className="w-full">
+                Simpan Perawatan Rumah
               </Button>
             </>
           )}
