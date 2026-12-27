@@ -76,6 +76,8 @@ func (h *APIHandler) Health(c *gin.Context) {
 		"version":            "1.0.0",
 		"aiVisionEnabled":    h.tools.HasVisionAI(),
 		"geminiModel":        h.tools.GeminiModel(),
+		"webPushEnabled":     h.notif != nil && h.notif.HasWebPush(),
+		"vapidPublicKey":     h.notif.VAPIDPublicKey(),
 		"hasRegisteredUsers": hasRegistered,
 		"time":               time.Now().Format(time.RFC3339),
 	})

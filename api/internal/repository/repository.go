@@ -25,6 +25,7 @@ type Store interface {
 	// Families, Members & Invites
 	CreateFamily(ctx context.Context, fam *domain.Family, founder *domain.Member) error
 	GetFamily(ctx context.Context, familyID string) (*domain.Family, error)
+	ListAllFamilyIDs(ctx context.Context) ([]string, error)
 	UpdateFamily(ctx context.Context, fam *domain.Family) error
 	IsFamilyMember(ctx context.Context, familyID, uid string) (bool, error)
 	ListMembers(ctx context.Context, familyID string) ([]domain.Member, error)

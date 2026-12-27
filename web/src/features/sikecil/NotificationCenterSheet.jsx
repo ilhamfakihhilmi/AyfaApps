@@ -5,15 +5,17 @@ import {
   Check,
   CheckCheck,
   Clock,
+  Copy,
   Lock,
+  Send,
   ShoppingCart,
   Smartphone,
   Trash2,
 } from 'lucide-react';
 import { useApp } from '../../app/AppContext';
-import { api } from '../../lib/api';
+import { api, getApiBase } from '../../lib/api';
 import { requestPushNotificationPermission } from '../../lib/firebase';
-import { getNotificationPermissionState, showDeviceNotification } from '../../lib/osNotify';
+import { getNotificationPermissionState, showDeviceNotification, subscribeToWebPush } from '../../lib/osNotify';
 import { BottomSheet } from '../../components/BottomSheet';
 import { Badge, Button, Card, EmptyState, Skeleton } from '../../components/UI';
 import { Input } from '../../components/FormFields';
@@ -66,7 +68,7 @@ function getOrCreateDeviceId() {
 }
 
 export function NotificationCenterSheet({ open, onClose, highlightNotifId = '' }) {
-  const { familyId, toast } = useApp();
+  const { familyId, user, vapidPublicKey, webPushEnabled, toast } = useApp();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState('inbox'); // 'inbox' | 'settings'
   const [busy, setBusy] = useState(false);
@@ -92,6 +94,16 @@ export function NotificationCenterSheet({ open, onClose, highlightNotifId = '' }
     enabled: Boolean(open && tab === 'settings'),
   });
   const devices = Array.isArray(devicesData) ? devicesData : [];
+
+  const { data: captureData } = useQuery({
+    queryKey: ['captureToken'],
+    queryFn: () => api.get('/me/capture-token'),
+    enabled: Boolean(open && tab === 'settings'),
+  });
+  const cronSweepUrl =
+    captureData?.token && user?.uid
+      ? `${getApiBase()}/ingest/sweep?uid=${encodeURIComponent(user.uid)}&token=${encodeURIComponent(captureData.token)}`
+      : '';
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ['notifications'] });
@@ -142,21 +154,87 @@ export function NotificationCenterSheet({ open, onClose, highlightNotifId = '' }
         toast(res.reason, 'info');
         return;
       }
+      const subRes = await subscribeToWebPush(vapidPublicKey);
       const deviceId = getOrCreateDeviceId();
       const platform = isIOSDevice() ? 'ios_pwa' : /android/i.test(navigator.userAgent) ? 'android_pwa' : 'web';
-      const tokenVal = res.fcmToken || `web-push-${deviceId}-${Date.now()}`;
+      const tokenVal = res.fcmToken || `webpush:${deviceId}`;
       await api.post('/me/devices', {
         deviceId,
         token: tokenVal,
+        endpoint: subRes.ok ? subRes.endpoint : '',
+        p256dh: subRes.ok ? subRes.p256dh : '',
+        auth: subRes.ok ? subRes.auth : '',
         platform,
         userAgent: navigator.userAgent.slice(0, 120),
       });
       queryClient.invalidateQueries({ queryKey: ['myDevices'] });
-      toast('Perangkat terdaftar untuk menerima notifikasi!', 'success');
+      if (subRes.ok) {
+        toast('Web Push aktif! Notifikasi bisa masuk walau aplikasi ditutup.', 'success');
+      } else {
+        toast(`Izin aktif, namun langganan push latar belakang gagal: ${subRes.reason}`, 'info');
+      }
     } catch (err) {
       toast(err.message || 'Gagal mengaktifkan notifikasi perangkat.', 'error');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleTestClosedAppPush = async () => {
+    setBusy(true);
+    try {
+      let state = getNotificationPermissionState();
+      if (state === 'default') {
+        await requestPushNotificationPermission();
+        state = getNotificationPermissionState();
+      }
+      setPermState(state);
+      if (state !== 'granted') {
+        toast('Aktifkan izin notifikasi perangkat terlebih dahulu.', 'error');
+        return;
+      }
+      if (!vapidPublicKey) {
+        toast('Web Push server belum dikonfigurasi.', 'error');
+        return;
+      }
+      const subRes = await subscribeToWebPush(vapidPublicKey);
+      if (!subRes.ok) {
+        toast(subRes.reason || 'Gagal menyiapkan langganan push.', 'error');
+        return;
+      }
+      const deviceId = getOrCreateDeviceId();
+      const platform = isIOSDevice() ? 'ios_pwa' : /android/i.test(navigator.userAgent) ? 'android_pwa' : 'web';
+      await api.post('/me/devices', {
+        deviceId,
+        token: `webpush:${deviceId}`,
+        endpoint: subRes.endpoint,
+        p256dh: subRes.p256dh,
+        auth: subRes.auth,
+        platform,
+        userAgent: navigator.userAgent.slice(0, 120),
+      });
+      queryClient.invalidateQueries({ queryKey: ['myDevices'] });
+      toast('Tutup / minimize AyFa sekarang! Push dari server akan masuk dalam 5 detik.', 'success');
+      const res = await api.post('/me/devices/test-push', { delaySeconds: 5 });
+      if (res?.sent > 0) {
+        toast(`Push terkirim ke ${res.sent} perangkat!`, 'success');
+      } else {
+        toast(res?.lastError || 'Belum ada perangkat Web Push terdaftar.', 'error');
+      }
+    } catch (err) {
+      toast(err.message || 'Gagal mengirim tes push latar belakang.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCopyCronUrl = async () => {
+    if (!cronSweepUrl) return;
+    try {
+      await navigator.clipboard.writeText(cronSweepUrl);
+      toast('URL Cron 1 Menit berhasil disalin!', 'success');
+    } catch {
+      toast('Gagal menyalin otomatis. Salin manual dari kotak.', 'info');
     }
   };
 
@@ -417,10 +495,18 @@ export function NotificationCenterSheet({ open, onClose, highlightNotifId = '' }
               ) : (
                 <div className="space-y-2">
                   <Button onClick={handleEnableDevicePush} disabled={busy} className="w-full text-xs">
-                    {permState === 'granted' ? 'Daftarkan Ulang Perangkat' : 'Aktifkan Notifikasi Perangkat'}
+                    {permState === 'granted' ? 'Daftarkan Ulang Perangkat (Web Push)' : 'Aktifkan Notifikasi Perangkat'}
+                  </Button>
+                  <Button
+                    variant="coral"
+                    onClick={handleTestClosedAppPush}
+                    disabled={busy || !webPushEnabled}
+                    className="w-full text-xs"
+                  >
+                    <Send className="w-3.5 h-3.5" /> Tes Push App Tertutup (5 Detik)
                   </Button>
                   <Button variant="soft" onClick={handleTestBarNotif} disabled={busy} className="w-full text-xs">
-                    <Bell className="w-3.5 h-3.5" /> Tes Notifikasi di Bar HP
+                    <Bell className="w-3.5 h-3.5" /> Tes Notifikasi di Bar HP (Instan)
                   </Button>
                 </div>
               )}
@@ -430,7 +516,12 @@ export function NotificationCenterSheet({ open, onClose, highlightNotifId = '' }
                   {devices.map((d) => (
                     <div key={d.deviceId} className="flex items-center justify-between gap-2 text-[11px] p-2 rounded-xl bg-cream/70 dark:bg-dark-bg">
                       <div className="min-w-0">
-                        <p className="font-bold truncate">{d.platform} • {d.deviceId}</p>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="font-bold truncate">{d.platform} • {d.deviceId}</p>
+                          <Badge tone={d.endpoint ? 'sage' : 'amber'}>
+                            {d.endpoint ? 'Web Push Aktif' : 'Perlu Daftar Ulang'}
+                          </Badge>
+                        </div>
                         <p className="text-[10px] text-slate-400 truncate">
                           Diperbarui {new Date(d.updatedAt).toLocaleDateString('id-ID')}
                         </p>
@@ -445,6 +536,29 @@ export function NotificationCenterSheet({ open, onClose, highlightNotifId = '' }
                       </button>
                     </div>
                   ))}
+                </div>
+              )}
+            </Card>
+
+            {/* Free 1-Minute Background Cron Guide */}
+            <Card className="p-3.5 space-y-2">
+              <p className="text-xs font-extrabold">Pengingat Otomatis Saat App Ditutup (1 Menit)</p>
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                Aktivitas pasangan &amp; notifikasi transaksi langsung masuk otomatis. Agar <strong>jadwal pengingat terjadwal</strong> (ganti popok, obat, dll.) dicek tepat tiap 1 menit saat AyFa ditutup total, pasang URL gratis berikut di <strong>cron-job.org</strong>:
+              </p>
+              <div className="text-[11px] text-slate-600 dark:text-slate-300 space-y-0.5 pl-1">
+                <p>1. Daftar gratis di <strong>cron-job.org</strong> → <em>Create Cronjob</em>.</p>
+                <p>2. Tempel URL di bawah &amp; pilih jadwal <strong>Every 1 minute</strong>.</p>
+                <p>3. Simpan — selesai! Gratis 100% tanpa kartu kredit.</p>
+              </div>
+              {cronSweepUrl && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="p-2 rounded-xl bg-cream dark:bg-dark-bg border border-slate-200 dark:border-dark-border text-[10px] font-mono break-all text-slate-700 dark:text-slate-200">
+                    {cronSweepUrl}
+                  </div>
+                  <Button variant="soft" onClick={handleCopyCronUrl} className="w-full text-xs">
+                    <Copy className="w-3.5 h-3.5" /> Salin URL Cron 1 Menit
+                  </Button>
                 </div>
               )}
             </Card>

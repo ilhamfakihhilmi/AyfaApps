@@ -36,6 +36,73 @@ export function markShownOSNotif(id) {
   }
 }
 
+export async function subscribeToWebPush(vapidPublicKey) {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+    return { ok: false, reason: 'Peramban ini belum mendukung Web Push.' };
+  }
+  const key = String(vapidPublicKey || '').trim();
+  if (!key) {
+    return { ok: false, reason: 'Server belum memiliki VAPID key.' };
+  }
+  const perm = getNotificationPermissionState();
+  if (perm !== 'granted') {
+    return { ok: false, reason: 'Izin notifikasi belum diberikan.' };
+  }
+
+  try {
+    const reg = await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Service worker belum siap.')), 4000)),
+    ]);
+
+    const appKeyBytes = urlBase64ToUint8Array(key);
+    let sub = await reg.pushManager.getSubscription();
+    if (sub) {
+      const existingKey = sub.options?.applicationServerKey;
+      let sameKey = false;
+      if (existingKey) {
+        const existingBytes = new Uint8Array(existingKey);
+        sameKey =
+          existingBytes.length === appKeyBytes.length &&
+          existingBytes.every((b, idx) => b === appKeyBytes[idx]);
+      }
+      if (!sameKey) {
+        await sub.unsubscribe().catch(() => {});
+        sub = null;
+      }
+    }
+
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: appKeyBytes,
+      });
+    }
+
+    const json = sub.toJSON ? sub.toJSON() : {};
+    const endpoint = json.endpoint || sub.endpoint || '';
+    const p256dh = json.keys?.p256dh || '';
+    const auth = json.keys?.auth || '';
+    if (!endpoint || !p256dh || !auth) {
+      return { ok: false, reason: 'Gagal membaca kunci langganan Web Push.' };
+    }
+    return { ok: true, endpoint, p256dh, auth };
+  } catch (err) {
+    return { ok: false, reason: err?.message || 'Gagal berlangganan Web Push.' };
+  }
+}
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
 export async function showDeviceNotification({
   id,
   title,

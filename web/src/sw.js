@@ -111,6 +111,9 @@ self.addEventListener('push', (event) => {
     icon: '/icons/icon-192.png',
     badge: '/icons/icon-192.png',
     data,
+    renotify: true,
+    vibrate: [200, 100, 200],
+    requireInteraction: data.important === 'true',
     tag: data.reminderId || data.notifId || 'ayfa-sikecil',
   };
   if (data.actions === 'done,snooze') {

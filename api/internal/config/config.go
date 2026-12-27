@@ -22,6 +22,9 @@ type Config struct {
 	FirebaseCredentialsJSON string
 	GeminiAPIKey            string
 	GeminiModel             string
+	VAPIDPublicKey          string
+	VAPIDPrivateKey         string
+	VAPIDSubject            string
 }
 
 func Load() (*Config, error) {
@@ -72,6 +75,9 @@ func Load() (*Config, error) {
 		FirebaseCredentialsJSON: strings.TrimSpace(os.Getenv("FIREBASE_CREDENTIALS_JSON")),
 		GeminiAPIKey:            strings.TrimSpace(os.Getenv("GEMINI_API_KEY")),
 		GeminiModel:             getEnv("GEMINI_MODEL", "gemini-2.5-flash"),
+		VAPIDPublicKey:          strings.TrimSpace(os.Getenv("VAPID_PUBLIC_KEY")),
+		VAPIDPrivateKey:         strings.TrimSpace(os.Getenv("VAPID_PRIVATE_KEY")),
+		VAPIDSubject:            getEnv("VAPID_SUBJECT", "mailto:noreply@ayfa.app"),
 	}, nil
 }
 

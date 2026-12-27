@@ -19,7 +19,9 @@ export function AppProvider({ children }) {
   const [family, setFamily] = useState(null);
   const [mode, setMode] = useState('dev');
   const [aiVisionEnabled, setAiVisionEnabled] = useState(false);
-  const [geminiModel, setGeminiModel] = useState('gemini-2.5-pro');
+  const [geminiModel, setGeminiModel] = useState('gemini-2.5-flash');
+  const [webPushEnabled, setWebPushEnabled] = useState(false);
+  const [vapidPublicKey, setVapidPublicKey] = useState('');
   const [hasRegisteredUsers, setHasRegisteredUsers] = useState(() => localStorage.getItem('ayfa_has_account') === 'true');
   const [devAccounts, setDevAccounts] = useState([]);
   const [bootLoading, setBootLoading] = useState(true);
@@ -193,6 +195,12 @@ export function AppProvider({ children }) {
         }
         if (!cancelled && health?.geminiModel) {
           setGeminiModel(health.geminiModel);
+        }
+        if (!cancelled && typeof health?.webPushEnabled === 'boolean') {
+          setWebPushEnabled(health.webPushEnabled);
+        }
+        if (!cancelled && health?.vapidPublicKey) {
+          setVapidPublicKey(health.vapidPublicKey);
         }
         if (!cancelled && health?.hasRegisteredUsers) {
           localStorage.setItem('ayfa_has_account', 'true');
@@ -383,6 +391,8 @@ export function AppProvider({ children }) {
     mode,
     aiVisionEnabled,
     geminiModel,
+    webPushEnabled,
+    vapidPublicKey,
     hasRealAccount,
     devAccounts,
     bootLoading,

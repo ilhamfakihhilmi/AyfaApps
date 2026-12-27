@@ -179,6 +179,23 @@ func (s *FirestoreStore) GetFamily(ctx context.Context, familyID string) (*domai
 	return &fam, nil
 }
 
+func (s *FirestoreStore) ListAllFamilyIDs(ctx context.Context) ([]string, error) {
+	iter := s.client.Collection("families").Documents(ctx)
+	defer iter.Stop()
+	ids := make([]string, 0)
+	for {
+		doc, err := iter.Next()
+		if err == iterator.Done {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, doc.Ref.ID)
+	}
+	return ids, nil
+}
+
 func (s *FirestoreStore) UpdateFamily(ctx context.Context, fam *domain.Family) error {
 	_, err := s.client.Collection("families").Doc(fam.ID).Set(ctx, fam)
 	if err == nil {

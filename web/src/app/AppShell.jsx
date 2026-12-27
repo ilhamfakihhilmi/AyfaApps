@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { useApp } from './AppContext';
 import { api } from '../lib/api';
-import { hasShownOSNotif, markShownOSNotif, showDeviceNotification } from '../lib/osNotify';
+import { hasShownOSNotif, markShownOSNotif, showDeviceNotification, subscribeToWebPush } from '../lib/osNotify';
 import { AyFaLogo } from '../components/UI';
 import { QuickAddSheet } from '../components/QuickAddSheet';
 import { AccountFamilySheet } from '../components/AccountFamilySheet';
@@ -37,6 +37,7 @@ export function AppShell() {
   const {
     user,
     family,
+    vapidPublicKey,
     theme,
     toggleTheme,
     simpleMode,
@@ -58,6 +59,43 @@ export function AppShell() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [activeTxNotif, setActiveTxNotif] = useState(null);
   const shownTxNotifIdsRef = useRef(new Set());
+  const pushUpgradedRef = useRef('');
+
+  // Auto-upgrade already-granted phones to a real RFC 8291 Web Push subscription (once per user session)
+  useEffect(() => {
+    if (!user?.uid || !vapidPublicKey || !isOnline) return;
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    const guardKey = `${user.uid}:${vapidPublicKey.slice(0, 12)}`;
+    if (pushUpgradedRef.current === guardKey) return;
+    pushUpgradedRef.current = guardKey;
+
+    let deviceId = localStorage.getItem('ayfa_device_id');
+    if (!deviceId) {
+      deviceId = `dev-${Math.random().toString(36).slice(2, 10)}`;
+      localStorage.setItem('ayfa_device_id', deviceId);
+    }
+    const platform = /iphone|ipad|ipod/i.test(navigator.userAgent)
+      ? 'ios_pwa'
+      : /android/i.test(navigator.userAgent)
+        ? 'android_pwa'
+        : 'web';
+
+    subscribeToWebPush(vapidPublicKey)
+      .then((res) => {
+        if (!res.ok) return;
+        return api.post('/me/devices', {
+          deviceId,
+          token: `webpush:${deviceId}`,
+          endpoint: res.endpoint,
+          p256dh: res.p256dh,
+          auth: res.auth,
+          platform,
+          userAgent: navigator.userAgent.slice(0, 120),
+        });
+      })
+      .then(() => queryClient.invalidateQueries({ queryKey: ['myDevices'] }))
+      .catch(() => {});
+  }, [user?.uid, vapidPublicKey, isOnline, queryClient]);
 
   const { data: notifPrefs } = useQuery({
     queryKey: ['notificationPrefs'],

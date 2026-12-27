@@ -371,6 +371,16 @@ func (s *MemoryStore) GetFamily(_ context.Context, familyID string) (*domain.Fam
 	return &cp, nil
 }
 
+func (s *MemoryStore) ListAllFamilyIDs(_ context.Context) ([]string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	ids := make([]string, 0, len(s.families))
+	for id := range s.families {
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
 func (s *MemoryStore) UpdateFamily(_ context.Context, fam *domain.Family) error {
 	s.mu.Lock()
 	fd, err := s.getFamLocked(fam.ID)

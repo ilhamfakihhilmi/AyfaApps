@@ -691,6 +691,9 @@ type NotificationPreferences struct {
 type DeviceToken struct {
 	DeviceID  string    `json:"deviceId" firestore:"deviceId"`
 	Token     string    `json:"token" firestore:"token"`
+	Endpoint  string    `json:"endpoint,omitempty" firestore:"endpoint"`
+	P256dh    string    `json:"p256dh,omitempty" firestore:"p256dh"`
+	Auth      string    `json:"auth,omitempty" firestore:"auth"`
 	Platform  string    `json:"platform" firestore:"platform"` // web | ios_pwa | android_pwa
 	UserAgent string    `json:"userAgent,omitempty" firestore:"userAgent"`
 	CreatedAt time.Time `json:"createdAt" firestore:"createdAt"`

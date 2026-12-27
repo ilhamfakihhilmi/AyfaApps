@@ -87,8 +87,10 @@ func (p *FirebaseFCMPusher) Send(ctx context.Context, token, title, body string,
 }
 
 type NotificationService struct {
-	store  repository.Store
-	pusher FCMPusher
+	store          repository.Store
+	pusher         FCMPusher
+	webPush        WebPushSender
+	vapidPublicKey string
 }
 
 func NewNotificationService(store repository.Store, pusher FCMPusher) *NotificationService {
@@ -257,13 +259,24 @@ func (s *NotificationService) UpdatePreferences(ctx context.Context, uid string,
 }
 
 func (s *NotificationService) RegisterDeviceToken(ctx context.Context, uid, deviceID, token, platform, userAgent string) (*domain.DeviceToken, error) {
+	return s.RegisterDeviceSubscription(ctx, uid, deviceID, token, "", "", "", platform, userAgent)
+}
+
+func (s *NotificationService) RegisterDeviceSubscription(ctx context.Context, uid, deviceID, token, endpoint, p256dh, auth, platform, userAgent string) (*domain.DeviceToken, error) {
 	deviceID = strings.TrimSpace(deviceID)
 	token = strings.TrimSpace(token)
-	if token == "" {
-		return nil, errors.New("token perangkat wajib diisi")
+	endpoint = strings.TrimSpace(endpoint)
+	p256dh = strings.TrimSpace(p256dh)
+	auth = strings.TrimSpace(auth)
+	hasSub := endpoint != "" && p256dh != "" && auth != ""
+	if token == "" && !hasSub {
+		return nil, errors.New("token atau langganan Web Push perangkat wajib diisi")
 	}
 	if deviceID == "" {
 		deviceID = "dev-" + uuid.NewString()[:8]
+	}
+	if token == "" && hasSub {
+		token = "webpush:" + deviceID
 	}
 	platform = strings.TrimSpace(platform)
 	if platform != "web" && platform != "ios_pwa" && platform != "android_pwa" {
@@ -273,6 +286,9 @@ func (s *NotificationService) RegisterDeviceToken(ctx context.Context, uid, devi
 	dt := &domain.DeviceToken{
 		DeviceID:  deviceID,
 		Token:     token,
+		Endpoint:  endpoint,
+		P256dh:    p256dh,
+		Auth:      auth,
 		Platform:  platform,
 		UserAgent: strings.TrimSpace(userAgent),
 		CreatedAt: now,
@@ -607,7 +623,7 @@ func (s *NotificationService) resolveRecipientUIDs(ctx context.Context, familyID
 }
 
 func (s *NotificationService) sendPushToUser(ctx context.Context, uid, title, body string, data map[string]string) {
-	if s.pusher == nil {
+	if s.pusher == nil && s.webPush == nil {
 		return
 	}
 	tokens, err := s.store.ListDeviceTokens(ctx, uid)
@@ -615,11 +631,21 @@ func (s *NotificationService) sendPushToUser(ctx context.Context, uid, title, bo
 		return
 	}
 	for _, dt := range tokens {
-		unregistered, err := s.pusher.Send(ctx, dt.Token, title, body, data)
-		if unregistered {
-			_ = s.store.DeleteDeviceToken(ctx, uid, dt.DeviceID)
+		if dt.Endpoint != "" && dt.P256dh != "" && dt.Auth != "" && s.webPush != nil {
+			stale, sendErr := s.webPush.SendWebPush(ctx, dt, title, body, data)
+			if stale {
+				_ = s.store.DeleteDeviceToken(ctx, uid, dt.DeviceID)
+			}
+			_ = sendErr
+			continue
 		}
-		_ = err
+		if s.pusher != nil && dt.Token != "" && !strings.HasPrefix(dt.Token, "web-push-") && !strings.HasPrefix(dt.Token, "webpush:") {
+			unregistered, sendErr := s.pusher.Send(ctx, dt.Token, title, body, data)
+			if unregistered {
+				_ = s.store.DeleteDeviceToken(ctx, uid, dt.DeviceID)
+			}
+			_ = sendErr
+		}
 	}
 }
 

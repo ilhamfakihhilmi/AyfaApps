@@ -102,6 +102,9 @@ func (h *APIHandler) RegisterMyDevice(c *gin.Context) {
 	var req struct {
 		DeviceID  string `json:"deviceId"`
 		Token     string `json:"token"`
+		Endpoint  string `json:"endpoint"`
+		P256dh    string `json:"p256dh"`
+		Auth      string `json:"auth"`
 		Platform  string `json:"platform"`
 		UserAgent string `json:"userAgent"`
 	}
@@ -109,12 +112,70 @@ func (h *APIHandler) RegisterMyDevice(c *gin.Context) {
 		Fail(c, http.StatusBadRequest, "INVALID_INPUT", "Data perangkat tidak valid")
 		return
 	}
-	dt, err := h.notif.RegisterDeviceToken(c.Request.Context(), u.UID, req.DeviceID, req.Token, req.Platform, req.UserAgent)
+	dt, err := h.notif.RegisterDeviceSubscription(c.Request.Context(), u.UID, req.DeviceID, req.Token, req.Endpoint, req.P256dh, req.Auth, req.Platform, req.UserAgent)
 	if err != nil {
 		Fail(c, http.StatusBadRequest, "CREATE_FAILED", err.Error())
 		return
 	}
 	Created(c, dt)
+}
+
+func (h *APIHandler) TestMyDevicePush(c *gin.Context) {
+	u := middleware.CurrentUser(c)
+	var req struct {
+		DelaySeconds int `json:"delaySeconds"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	sent, total, lastErr := h.notif.SendTestPushToUser(c.Request.Context(), u.UID, req.DelaySeconds)
+	OK(c, gin.H{
+		"sent":         sent,
+		"totalWebPush": total,
+		"lastError":    lastErr,
+	})
+}
+
+func (h *APIHandler) InternalSweepDueNotifications(c *gin.Context) {
+	secret := h.cloudTasksSecret
+	provided := strings.TrimSpace(c.GetHeader("X-Ayfa-Task-Secret"))
+	if provided == "" {
+		authHdr := c.GetHeader("Authorization")
+		if strings.HasPrefix(strings.ToLower(authHdr), "bearer ") {
+			provided = strings.TrimSpace(authHdr[7:])
+		}
+	}
+	if secret == "" || provided == "" || subtle.ConstantTimeCompare([]byte(secret), []byte(provided)) != 1 {
+		Fail(c, http.StatusUnauthorized, "UNAUTHORIZED", "Task secret tidak valid")
+		return
+	}
+	familiesChecked, created, err := h.notif.SweepAllDueAlerts(c.Request.Context(), time.Now())
+	if err != nil {
+		Fail(c, http.StatusInternalServerError, "SWEEP_FAILED", err.Error())
+		return
+	}
+	OK(c, gin.H{"familiesChecked": familiesChecked, "created": created})
+}
+
+func (h *APIHandler) IngestSweepFamilyReminders(c *gin.Context) {
+	uid := strings.TrimSpace(c.Query("uid"))
+	token := strings.TrimSpace(c.Query("token"))
+	if token == "" {
+		token = strings.TrimSpace(c.GetHeader("X-Ayfa-Capture-Token"))
+	}
+	if !h.notif.VerifyCaptureToken(c.Request.Context(), uid, token) {
+		Fail(c, http.StatusUnauthorized, "UNAUTHORIZED", "Token sweep tidak valid")
+		return
+	}
+	u, err := h.store.GetUser(c.Request.Context(), uid)
+	if err != nil || u.FamilyID == "" {
+		Fail(c, http.StatusNotFound, "NOT_FOUND", "Ruang keluarga tidak ditemukan")
+		return
+	}
+	created, err := h.notif.EvaluateFamilyAlerts(c.Request.Context(), u.FamilyID, time.Now())
+	if err != nil {
+		Fail(c, http.StatusInternalServerError, "SWEEP_FAILED", err.Error())
+		return
+	}
+	OK(c, gin.H{"created": created, "familyId": u.FamilyID})
 }
 
 func (h *APIHandler) DeleteMyDevice(c *gin.Context) {

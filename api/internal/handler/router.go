@@ -25,6 +25,11 @@ func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth
 	tools := service.NewToolsService(store, fin, cfg.GeminiAPIKey)
 	tools.SetGeminiModel(cfg.GeminiModel)
 	notif := service.NewNotificationService(store, pusher)
+	notif.SetWebPushConfig(service.WebPushConfig{
+		PublicKey:  cfg.VAPIDPublicKey,
+		PrivateKey: cfg.VAPIDPrivateKey,
+		Subject:    cfg.VAPIDSubject,
+	})
 	child := service.NewChildService(store, fin)
 	child.SetNotificationService(notif)
 	h := NewAPIHandler(cfg.AppMode, store, fin, fam, prv, tools, child)
@@ -39,7 +44,11 @@ func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth
 	v1.POST("/auth/dev-register", h.DevRegister)
 	v1.POST("/auth/dev-login", h.DevLogin)
 	v1.POST("/internal/notifications/dispatch", h.InternalDispatchNotification)
+	v1.POST("/internal/notifications/sweep-due", h.InternalSweepDueNotifications)
+	v1.GET("/internal/notifications/sweep-due", h.InternalSweepDueNotifications)
 	v1.POST("/ingest/transaction", h.IngestCapturedTransaction)
+	v1.GET("/ingest/sweep", h.IngestSweepFamilyReminders)
+	v1.POST("/ingest/sweep", h.IngestSweepFamilyReminders)
 
 	authed := v1.Group("")
 	authed.Use(middleware.Auth(cfg.AppMode, fbAuth, store))
@@ -57,6 +66,7 @@ func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth
 	authed.PUT("/me/notification-prefs", h.UpdateNotificationPrefs)
 	authed.GET("/me/devices", h.ListMyDevices)
 	authed.POST("/me/devices", h.RegisterMyDevice)
+	authed.POST("/me/devices/test-push", h.TestMyDevicePush)
 	authed.DELETE("/me/devices/:deviceId", h.DeleteMyDevice)
 	authed.POST("/families", h.CreateFamily)
 	authed.POST("/invites/accept", h.AcceptInvite)
