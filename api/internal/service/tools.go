@@ -22,12 +22,15 @@ import (
 
 type WARecapLLMFunc func(ctx context.Context, rawText string, rules map[string]string, wallets []domain.Wallet) ([]WARecapRawItem, string, error)
 
+type ReceiptLLMFunc func(ctx context.Context, in ReceiptInput, wallets []domain.Wallet, rules map[string]string) (*DraftTransaction, error)
+
 type ToolsService struct {
 	store        repository.Store
 	finance      *FinanceService
 	geminiAPIKey string
 	geminiModel  string
 	waRecapLLM   WARecapLLMFunc
+	receiptLLM   ReceiptLLMFunc
 }
 
 func NewToolsService(store repository.Store, finance *FinanceService, geminiAPIKey string) *ToolsService {
@@ -56,25 +59,40 @@ func (s *ToolsService) SetWARecapLLM(fn WARecapLLMFunc) {
 	s.waRecapLLM = fn
 }
 
+func (s *ToolsService) SetReceiptLLM(fn ReceiptLLMFunc) {
+	s.receiptLLM = fn
+}
+
 func (s *ToolsService) HasVisionAI() bool {
 	return s.geminiAPIKey != ""
 }
 
+type ReceiptLineItem struct {
+	Name  string `json:"name"`
+	Qty   int    `json:"qty"`
+	Price int64  `json:"price"`
+}
+
 type DraftTransaction struct {
-	Type                 string `json:"type"`
-	Book                 string `json:"book"`
-	WalletID             string `json:"walletId"`
-	WalletName           string `json:"walletName,omitempty"`
-	ToWalletID           string `json:"toWalletId,omitempty"`
-	ToWalletName         string `json:"toWalletName,omitempty"`
-	Category             string `json:"category"`
-	AllocationGroup      string `json:"allocationGroup"`
-	Amount               int64  `json:"amount"`
-	Note                 string `json:"note"`
-	Date                 string `json:"date"`
-	ExtractionSource     string `json:"extractionSource,omitempty"`
-	RawText              string `json:"rawText,omitempty"`
-	RequiresConfirmation bool   `json:"requiresConfirmation"`
+	Type                 string            `json:"type"`
+	Book                 string            `json:"book"`
+	WalletID             string            `json:"walletId"`
+	WalletName           string            `json:"walletName,omitempty"`
+	ToWalletID           string            `json:"toWalletId,omitempty"`
+	ToWalletName         string            `json:"toWalletName,omitempty"`
+	Category             string            `json:"category"`
+	AllocationGroup      string            `json:"allocationGroup"`
+	Amount               int64             `json:"amount"`
+	Note                 string            `json:"note"`
+	Date                 string            `json:"date"`
+	Merchant             string            `json:"merchant,omitempty"`
+	Items                []ReceiptLineItem `json:"items,omitempty"`
+	ExtractionSource     string            `json:"extractionSource,omitempty"`
+	ExtractionModel      string            `json:"extractionModel,omitempty"`
+	Confidence           string            `json:"confidence,omitempty"` // high | medium | low
+	Reasoning            string            `json:"reasoning,omitempty"`
+	RawText              string            `json:"rawText,omitempty"`
+	RequiresConfirmation bool              `json:"requiresConfirmation"`
 }
 
 type ReceiptInput struct {
@@ -693,7 +711,7 @@ func trimSnippet(text string, maxLen int) string {
 	return s
 }
 
-func (s *ToolsService) parseReceiptWithGemini(ctx context.Context, in ReceiptInput, wallets []domain.Wallet) (*DraftTransaction, error) {
+func (s *ToolsService) parseReceiptWithGemini(ctx context.Context, in ReceiptInput, wallets []domain.Wallet, rules map[string]string) (*DraftTransaction, error) {
 	if s.geminiAPIKey == "" || len(in.ImageBytes) == 0 {
 		return nil, fmt.Errorf("gemini vision tidak aktif")
 	}
@@ -705,16 +723,62 @@ func (s *ToolsService) parseReceiptWithGemini(ctx context.Context, in ReceiptInp
 	for _, w := range wallets {
 		walletNames = append(walletNames, w.Name)
 	}
+	ruleLines := make([]string, 0, len(rules))
+	for k, v := range rules {
+		ruleLines = append(ruleLines, fmt.Sprintf("- \"%s\" => \"%s\"", k, v))
+	}
+	rulesBlock := "Belum ada aturan khusus."
+	if len(ruleLines) > 0 {
+		rulesBlock = strings.Join(ruleLines, "\n")
+	}
+
 	prompt := fmt.Sprintf(
-		"Ekstrak informasi transaksi dari gambar struk belanja atau bukti transfer m-banking Indonesia ini. Daftar wallet keluarga yang tersedia: %s. "+
-			"Kembalikan JSON dengan field: type ('expense'|'income'|'transfer'), book ('keluarga'|'usaha'), amount (integer rupiah tanpa titik/koma, 0 jika tidak terbaca), "+
-			"date ('YYYY-MM-DD' jika terlihat atau kosong), category (singkat Bahasa Indonesia), allocationGroup ('needs'|'wants'|'savings'), "+
-			"walletHint (nama wallet sumber yang paling cocok dari daftar atau bank yang terlihat), toWalletHint (nama wallet tujuan jika transfer antar wallet keluarga, selain itu kosong), "+
-			"note (nama penerima/merchant/ringkasan singkat). Jangan mengarang nominal jika tidak terbaca.",
+		"Kamu adalah asisten pencatatan keuangan keluarga Indonesia yang sangat teliti.\n"+
+			"Ekstrak transaksi dari foto struk belanja kertas atau screenshot bukti transfer m-banking Indonesia ini.\n\n"+
+			"ATURAN WAJIB:\n"+
+			"1. Pilih TOTAL AKHIR yang benar-benar dibayar/ditransfer (BUKAN subtotal sebelum diskon, BUKAN uang tunai/kembalian, BUKAN saldo akhir).\n"+
+			"2. Koma (,) dan titik (.) pada angka Indonesia adalah pemisah ribuan. Kembalikan amount dan price sebagai integer rupiah tanpa desimal.\n"+
+			"3. Jangan mengarang nominal atau tanggal. Jika tidak terbaca, isi amount: 0 dan date: \"\".\n"+
+			"4. Ekstrak daftar item belanja jika terlihat di struk (name, qty, price) ke array items. Jika screenshot transfer bank, isi items: [].\n"+
+			"5. Daftar wallet keluarga yang tersedia: %s.\n"+
+			"6. Ikuti koreksi kategori yang sudah dipelajari dari user berikut:\n%s\n"+
+			"7. Isi confidence ('high'|'medium'|'low') dan reasoning singkat 1 kalimat Bahasa Indonesia menjelaskan angka mana yang dipilih sebagai total.",
 		strings.Join(walletNames, ", "),
+		rulesBlock,
 	)
 	if strings.TrimSpace(in.TextHint) != "" {
-		prompt += " Petunjuk tambahan dari pengguna: " + in.TextHint
+		prompt += "\nPetunjuk tambahan dari pengguna: " + in.TextHint
+	}
+
+	schema := map[string]any{
+		"type": "OBJECT",
+		"properties": map[string]any{
+			"type":            map[string]any{"type": "STRING", "enum": []string{"expense", "income", "transfer"}},
+			"book":            map[string]any{"type": "STRING", "enum": []string{"keluarga", "usaha"}},
+			"amount":          map[string]any{"type": "INTEGER"},
+			"date":            map[string]any{"type": "STRING"},
+			"merchant":        map[string]any{"type": "STRING"},
+			"category":        map[string]any{"type": "STRING"},
+			"allocationGroup": map[string]any{"type": "STRING", "enum": []string{"needs", "wants", "savings"}},
+			"walletHint":      map[string]any{"type": "STRING"},
+			"toWalletHint":    map[string]any{"type": "STRING"},
+			"note":            map[string]any{"type": "STRING"},
+			"confidence":      map[string]any{"type": "STRING", "enum": []string{"high", "medium", "low"}},
+			"reasoning":       map[string]any{"type": "STRING"},
+			"items": map[string]any{
+				"type": "ARRAY",
+				"items": map[string]any{
+					"type": "OBJECT",
+					"properties": map[string]any{
+						"name":  map[string]any{"type": "STRING"},
+						"qty":   map[string]any{"type": "INTEGER"},
+						"price": map[string]any{"type": "INTEGER"},
+					},
+					"required": []string{"name", "qty", "price"},
+				},
+			},
+		},
+		"required": []string{"type", "book", "amount", "date", "merchant", "category", "allocationGroup", "walletHint", "toWalletHint", "note", "confidence", "reasoning", "items"},
 	}
 
 	reqBody := map[string]any{
@@ -733,6 +797,8 @@ func (s *ToolsService) parseReceiptWithGemini(ctx context.Context, in ReceiptInp
 		},
 		"generationConfig": map[string]any{
 			"responseMimeType": "application/json",
+			"responseSchema":   schema,
+			"temperature":      0.1,
 		},
 	}
 	rawReq, err := json.Marshal(reqBody)
@@ -740,26 +806,56 @@ func (s *ToolsService) parseReceiptWithGemini(ctx context.Context, in ReceiptInp
 		return nil, err
 	}
 
-	gCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	defer cancel()
-	endpoint := "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + s.geminiAPIKey
-	httpReq, err := http.NewRequestWithContext(gCtx, http.MethodPost, endpoint, bytes.NewReader(rawReq))
-	if err != nil {
-		return nil, err
+	modelsToTry := []string{s.GeminiModel()}
+	if s.GeminiModel() != "gemini-2.5-flash" {
+		modelsToTry = append(modelsToTry, "gemini-2.5-flash")
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
 
-	resp, err := http.DefaultClient.Do(httpReq)
-	if err != nil {
-		return nil, err
+	var (
+		body      []byte
+		usedModel string
+		lastErr   error
+	)
+	for _, model := range modelsToTry {
+		gCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		endpoint := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent", model)
+		httpReq, err := http.NewRequestWithContext(gCtx, http.MethodPost, endpoint, bytes.NewReader(rawReq))
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		httpReq.Header.Set("x-goog-api-key", s.geminiAPIKey)
+
+		resp, err := http.DefaultClient.Do(httpReq)
+		if err != nil {
+			cancel()
+			lastErr = err
+			continue
+		}
+		respBody, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		_ = resp.Body.Close()
+		cancel()
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			lastErr = fmt.Errorf("gemini %s status %d", model, resp.StatusCode)
+			continue
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, fmt.Errorf("gemini %s status %d", model, resp.StatusCode)
+		}
+		body = respBody
+		usedModel = model
+		break
 	}
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("gemini api status %d", resp.StatusCode)
+	if len(body) == 0 {
+		if lastErr != nil {
+			return nil, lastErr
+		}
+		return nil, fmt.Errorf("gemini vision tidak mengembalikan respons")
 	}
 
 	var gResp struct {
@@ -784,15 +880,19 @@ func (s *ToolsService) parseReceiptWithGemini(ctx context.Context, in ReceiptInp
 	jsonText = strings.TrimSpace(jsonText)
 
 	var parsed struct {
-		Type            string `json:"type"`
-		Book            string `json:"book"`
-		Amount          int64  `json:"amount"`
-		Date            string `json:"date"`
-		Category        string `json:"category"`
-		AllocationGroup string `json:"allocationGroup"`
-		WalletHint      string `json:"walletHint"`
-		ToWalletHint    string `json:"toWalletHint"`
-		Note            string `json:"note"`
+		Type            string            `json:"type"`
+		Book            string            `json:"book"`
+		Amount          int64             `json:"amount"`
+		Date            string            `json:"date"`
+		Merchant        string            `json:"merchant"`
+		Category        string            `json:"category"`
+		AllocationGroup string            `json:"allocationGroup"`
+		WalletHint      string            `json:"walletHint"`
+		ToWalletHint    string            `json:"toWalletHint"`
+		Note            string            `json:"note"`
+		Confidence      string            `json:"confidence"`
+		Reasoning       string            `json:"reasoning"`
+		Items           []ReceiptLineItem `json:"items"`
 	}
 	if err := json.Unmarshal([]byte(jsonText), &parsed); err != nil {
 		return nil, err
@@ -852,9 +952,23 @@ func (s *ToolsService) parseReceiptWithGemini(ctx context.Context, in ReceiptInp
 			cat = "Belanja Bulanan"
 		}
 	}
+	itemNames := make([]string, 0, len(parsed.Items))
+	for _, it := range parsed.Items {
+		itemNames = append(itemNames, it.Name)
+	}
+	if _, ruleCat := matchCategoryRule(rules, parsed.Merchant+" "+parsed.Note+" "+strings.Join(itemNames, " ")); ruleCat != "" {
+		cat = ruleCat
+	}
 	note := strings.TrimSpace(parsed.Note)
+	if note == "" {
+		note = strings.TrimSpace(parsed.Merchant)
+	}
 	if note == "" && in.Filename != "" {
 		note = "Struk: " + in.Filename
+	}
+	conf := strings.ToLower(strings.TrimSpace(parsed.Confidence))
+	if conf != "high" && conf != "medium" && conf != "low" {
+		conf = "medium"
 	}
 
 	return &DraftTransaction{
@@ -869,7 +983,12 @@ func (s *ToolsService) parseReceiptWithGemini(ctx context.Context, in ReceiptInp
 		Amount:               parsed.Amount,
 		Note:                 note,
 		Date:                 date,
+		Merchant:             strings.TrimSpace(parsed.Merchant),
+		Items:                parsed.Items,
 		ExtractionSource:     "gemini",
+		ExtractionModel:      usedModel,
+		Confidence:           conf,
+		Reasoning:            strings.TrimSpace(parsed.Reasoning),
 		RawText:              trimSnippet(in.NoteFromHintOrText(note), 240),
 		RequiresConfirmation: true,
 	}, nil
@@ -890,10 +1009,26 @@ func (s *ToolsService) ParseReceipt(ctx context.Context, familyID string, in Rec
 	if err != nil {
 		return nil, err
 	}
+	var rules map[string]string
+	if fam, ferr := s.store.GetFamily(ctx, familyID); ferr == nil && fam != nil {
+		rules = fam.CategoryRules
+	}
 
-	// 1. Prefer Gemini Vision API when configured and image bytes are present.
-	if s.geminiAPIKey != "" && len(in.ImageBytes) > 0 {
-		if draft, err := s.parseReceiptWithGemini(ctx, in, wallets); err == nil {
+	// 1. Prefer Gemini Pro Vision API (or injected test mock) when image bytes are present.
+	if s.receiptLLM != nil && len(in.ImageBytes) > 0 {
+		if draft, err := s.receiptLLM(ctx, in, wallets, rules); err == nil && draft != nil {
+			itemNames := make([]string, 0, len(draft.Items))
+			for _, it := range draft.Items {
+				itemNames = append(itemNames, it.Name)
+			}
+			if _, ruleCat := matchCategoryRule(rules, draft.Merchant+" "+draft.Note+" "+strings.Join(itemNames, " ")); ruleCat != "" {
+				draft.Category = ruleCat
+			}
+			draft.RequiresConfirmation = true
+			return draft, nil
+		}
+	} else if s.geminiAPIKey != "" && len(in.ImageBytes) > 0 {
+		if draft, err := s.parseReceiptWithGemini(ctx, in, wallets, rules); err == nil {
 			return draft, nil
 		}
 	}
@@ -986,6 +1121,9 @@ func (s *ToolsService) ParseReceipt(ctx context.Context, familyID string, in Rec
 			category = "Belanja Online"
 			alloc = "wants"
 		}
+	}
+	if _, ruleCat := matchCategoryRule(rules, combined); ruleCat != "" {
+		category = ruleCat
 	}
 
 	note := "Hasil scan struk"

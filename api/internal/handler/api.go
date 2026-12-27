@@ -1492,7 +1492,11 @@ func (h *APIHandler) ScanReceipt(c *gin.Context) {
 	if draft.Amount > 0 {
 		switch draft.ExtractionSource {
 		case "gemini":
-			msg = "Bukti berhasil dibaca oleh Gemini Vision! Periksa draf sebelum menyimpan."
+			modelLabel := draft.ExtractionModel
+			if modelLabel == "" {
+				modelLabel = "Gemini Vision"
+			}
+			msg = fmt.Sprintf("Bukti berhasil dibaca oleh %s Vision! Periksa draf sebelum menyimpan.", modelLabel)
 		case "ocr":
 			msg = "Teks bukti berhasil dibaca lewat OCR otomatis! Mohon periksa nominal dan kategori sebelum menyimpan."
 		case "hint":

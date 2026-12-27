@@ -46,7 +46,7 @@ export function PraktisPage() {
   const [params, setParams] = useSearchParams();
   const initial = TABS.some((t) => t.id === params.get('tab')) ? params.get('tab') : 'ai';
   const [active, setActive] = useState(initial);
-  const { family, familyId, user, aiVisionEnabled, theme, toggleTheme, simpleMode, toggleSimpleMode, refreshMe, setAccountSheetOpen, logout, toast } = useApp();
+  const { family, familyId, user, aiVisionEnabled, geminiModel, theme, toggleTheme, simpleMode, toggleSimpleMode, refreshMe, setAccountSheetOpen, logout, toast } = useApp();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
@@ -189,6 +189,36 @@ export function PraktisPage() {
     return () => URL.revokeObjectURL(url);
   }, [scanFile]);
 
+  const compressReceiptIfLarge = async (file) => {
+    if (!file || !file.type?.startsWith('image/') || file.size <= 2_400_000) return file;
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const maxW = 1600;
+          const scale = Math.min(1, maxW / (img.width || maxW));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round((img.width || maxW) * scale));
+          canvas.height = Math.max(1, Math.round((img.height || maxW) * scale));
+          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+          canvas.toBlob(
+            (blob) => {
+              if (!blob) resolve(file);
+              else resolve(new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' }));
+            },
+            'image/jpeg',
+            0.85
+          );
+        };
+        img.onerror = () => resolve(file);
+        img.src = reader.result;
+      };
+      reader.onerror = () => resolve(file);
+      reader.readAsDataURL(file);
+    });
+  };
+
   const runScan = useCallback(
     async (fileToScan, hintToUse) => {
       if (!familyId) return;
@@ -196,6 +226,7 @@ export function PraktisPage() {
       setScanStatus('');
       try {
         let ocrText = '';
+        let uploadFile = fileToScan;
         if (fileToScan && !aiVisionEnabled) {
           setScanStatus('Membaca teks bukti transfer (0%)...');
           try {
@@ -206,12 +237,13 @@ export function PraktisPage() {
             // Lanjut kirim ke server bila OCR lokal gagal
           }
         } else if (fileToScan && aiVisionEnabled) {
-          setScanStatus('Menganalisis bukti dengan Gemini Vision...');
+          setScanStatus(`Menganalisis bukti dengan ${geminiModel || 'Gemini Pro'} Vision...`);
+          uploadFile = await compressReceiptIfLarge(fileToScan);
         }
 
         setScanStatus('Menyiapkan draf transaksi...');
         const fd = new FormData();
-        if (fileToScan) fd.append('file', fileToScan);
+        if (uploadFile) fd.append('file', uploadFile);
         fd.append('textHint', hintToUse || '');
         if (ocrText) fd.append('ocrText', ocrText);
 
@@ -225,7 +257,7 @@ export function PraktisPage() {
         setScanStatus('');
       }
     },
-    [familyId, aiVisionEnabled, toast]
+    [familyId, aiVisionEnabled, geminiModel, toast]
   );
 
   // Tangkap gambar / teks yang di-share dari m-banking (Android Web Share Target)
@@ -515,7 +547,8 @@ export function PraktisPage() {
                 <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Scan Struk / Bukti Transfer</h3>
               </div>
               <Badge tone={aiVisionEnabled ? 'teal' : 'slate'}>
-                {aiVisionEnabled ? 'Gemini Vision' : 'OCR Lokal'}
+                <Sparkles className="w-3 h-3 mr-1 inline" />
+                {aiVisionEnabled ? `${geminiModel || 'gemini-2.5-pro'} Vision` : 'OCR Lokal'}
               </Badge>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
@@ -556,18 +589,49 @@ export function PraktisPage() {
 
           {scanDraft && (
             <Card className="p-4 border-coral/50 bg-coral-soft/40 dark:bg-coral/10 space-y-3">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <p className="text-xs font-bold text-coral-dark dark:text-coral">Konfirmasi Hasil Scan (Belum Tersimpan)</p>
-                <Badge tone={scanDraft.extractionSource === 'gemini' || scanDraft.extractionSource === 'ocr' ? 'teal' : 'amber'}>
-                  {scanDraft.extractionSource === 'gemini'
-                    ? 'Gemini Vision'
-                    : scanDraft.extractionSource === 'ocr'
-                      ? 'OCR Otomatis'
-                      : scanDraft.extractionSource === 'hint'
-                        ? 'Dari Petunjuk'
-                        : 'Isi Manual'}
-                </Badge>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {scanDraft.confidence && (
+                    <Badge tone={scanDraft.confidence === 'high' ? 'sage' : scanDraft.confidence === 'low' ? 'rose' : 'amber'}>
+                      Akurasi: {scanDraft.confidence === 'high' ? 'Tinggi' : scanDraft.confidence === 'low' ? 'Perlu Cek' : 'Sedang'}
+                    </Badge>
+                  )}
+                  <Badge tone={scanDraft.extractionSource === 'gemini' || scanDraft.extractionSource === 'ocr' ? 'teal' : 'amber'}>
+                    {scanDraft.extractionSource === 'gemini'
+                      ? scanDraft.extractionModel || 'Gemini Vision'
+                      : scanDraft.extractionSource === 'ocr'
+                        ? 'OCR Otomatis'
+                        : scanDraft.extractionSource === 'hint'
+                          ? 'Dari Petunjuk'
+                          : 'Isi Manual'}
+                  </Badge>
+                </div>
               </div>
+              {scanDraft.reasoning && (
+                <p className="text-[11px] text-teal-deep dark:text-teal-200 bg-teal-soft/55 dark:bg-teal-deep/30 rounded-xl px-3 py-2 leading-snug">
+                  <strong>Analisis AI:</strong> {scanDraft.reasoning}
+                </p>
+              )}
+              {Array.isArray(scanDraft.items) && scanDraft.items.length > 0 && (
+                <div className="rounded-xl bg-white/85 dark:bg-dark-bg border border-slate-200/70 dark:border-dark-border p-3 space-y-1.5">
+                  <p className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                    Rincian Item Struk ({scanDraft.items.length})
+                  </p>
+                  <div className="divide-y divide-slate-100 dark:divide-dark-border text-[11px]">
+                    {scanDraft.items.map((it, idx) => (
+                      <div key={idx} className="py-1 flex items-center justify-between gap-2">
+                        <span className="truncate text-slate-700 dark:text-slate-200">
+                          {it.qty > 1 ? `${it.qty}x ` : ''}{it.name}
+                        </span>
+                        <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 shrink-0">
+                          {formatRupiah(it.price || 0)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-white/80 dark:bg-dark-bg">
                 {[
                   { id: 'expense', label: 'Keluar' },

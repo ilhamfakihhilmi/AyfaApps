@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"ayfa-api/internal/domain"
 	"ayfa-api/internal/repository"
 )
 
@@ -162,4 +163,61 @@ func TestAIChatVoiceIndonesian(t *testing.T) {
 			t.Fatalf("unexpected draft: %+v", d)
 		}
 	})
+}
+
+func TestParseReceiptWithGeminiProAndLearnedCategory(t *testing.T) {
+	ctx := context.Background()
+	store := repository.NewMemoryStore("", true)
+	fin := NewFinanceService(store)
+	tools := NewToolsService(store, fin, "")
+	tools.SetGeminiModel("gemini-2.5-pro")
+
+	fam, _ := store.GetFamily(ctx, "fam-ayfa-demo")
+	fam.CategoryRules = map[string]string{"popok": "Kebutuhan Bayi"}
+	_ = store.UpdateFamily(ctx, fam)
+
+	tools.SetReceiptLLM(func(_ context.Context, _ ReceiptInput, wallets []domain.Wallet, rules map[string]string) (*DraftTransaction, error) {
+		if rules["popok"] != "Kebutuhan Bayi" {
+			t.Fatalf("expected learned rule passed into receipt LLM")
+		}
+		return &DraftTransaction{
+			Type:             "expense",
+			Book:             "keluarga",
+			WalletID:         wallets[0].ID,
+			WalletName:       wallets[0].Name,
+			Category:         "Belanja Bulanan",
+			AllocationGroup:  "needs",
+			Amount:           142500,
+			Date:             "2026-12-27",
+			Merchant:         "Alfamart",
+			Note:             "Belanja Alfamart",
+			ExtractionSource: "gemini",
+			ExtractionModel:  "gemini-2.5-pro",
+			Confidence:       "high",
+			Reasoning:        "Mengambil total akhir Rp 142.500 setelah diskon.",
+			Items: []ReceiptLineItem{
+				{Name: "Popok M", Qty: 1, Price: 95000},
+				{Name: "Susu UHT", Qty: 2, Price: 47500},
+			},
+			RequiresConfirmation: true,
+		}, nil
+	})
+
+	draft, err := tools.ParseReceipt(ctx, "fam-ayfa-demo", ReceiptInput{
+		Filename:   "struk-alfa.jpg",
+		MimeType:   "image/jpeg",
+		ImageBytes: []byte{0xFF, 0xD8, 0xFF, 0xE0},
+	})
+	if err != nil {
+		t.Fatalf("ParseReceipt failed: %v", err)
+	}
+	if draft.ExtractionSource != "gemini" || draft.ExtractionModel != "gemini-2.5-pro" || draft.Amount != 142500 || draft.Confidence != "high" {
+		t.Fatalf("unexpected gemini draft: %+v", draft)
+	}
+	if draft.Category != "Kebutuhan Bayi" {
+		t.Fatalf("expected learned category Kebutuhan Bayi, got %q", draft.Category)
+	}
+	if len(draft.Items) != 2 || !draft.RequiresConfirmation {
+		t.Fatalf("expected 2 itemized entries & requiresConfirmation=true, got %+v", draft)
+	}
 }
