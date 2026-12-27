@@ -41,7 +41,7 @@ func NewToolsService(store repository.Store, finance *FinanceService, geminiAPIK
 		store:        store,
 		finance:      finance,
 		geminiAPIKey: strings.TrimSpace(geminiAPIKey),
-		geminiModel:  "gemini-2.5-pro",
+		geminiModel:  "gemini-2.5-flash",
 	}
 }
 
@@ -53,9 +53,23 @@ func (s *ToolsService) SetGeminiModel(model string) {
 
 func (s *ToolsService) GeminiModel() string {
 	if s.geminiModel == "" {
-		return "gemini-2.5-pro"
+		return "gemini-2.5-flash"
 	}
 	return s.geminiModel
+}
+
+func (s *ToolsService) geminiModelsToTry() []string {
+	candidates := []string{s.GeminiModel(), "gemini-2.5-flash", "gemini-flash-latest"}
+	seen := make(map[string]bool, len(candidates))
+	out := make([]string, 0, len(candidates))
+	for _, m := range candidates {
+		m = strings.TrimSpace(m)
+		if m != "" && !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 func (s *ToolsService) SetWARecapLLM(fn WARecapLLMFunc) {
@@ -832,10 +846,7 @@ func (s *ToolsService) parseReceiptWithGemini(ctx context.Context, in ReceiptInp
 		return nil, err
 	}
 
-	modelsToTry := []string{s.GeminiModel()}
-	if s.GeminiModel() != "gemini-2.5-flash" {
-		modelsToTry = append(modelsToTry, "gemini-2.5-flash")
-	}
+	modelsToTry := s.geminiModelsToTry()
 
 	var (
 		body      []byte

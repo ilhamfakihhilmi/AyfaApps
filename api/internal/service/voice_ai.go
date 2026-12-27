@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -326,7 +327,15 @@ func (s *ToolsService) parseVoiceWithGemini(ctx context.Context, in VoiceParseIn
 			"4. Untuk maintenance_servis: jika user menyebut biaya servis, isi amount = biaya servis (rupiah) dan walletHint = metode bayar jika disebut.\n"+
 			"5. Gunakan aturan kategori yang dipelajari user bila kata kunci cocok.\n"+
 			"6. Isi note/description secara ringkas dan rapi dalam Bahasa Indonesia (jangan sekadar mengulang kata pengisi seperti 'tadi habis').\n"+
-			"7. Isi confidence ('high'|'medium'|'low') dan reasoning 1 kalimat singkat Bahasa Indonesia menjelaskan keputusan intent & field utama.\n\n"+
+			"7. Untuk field opsional berikut, isi dengan nilai yang diizinkan atau \"\" jika tidak relevan dengan intent:\n"+
+			"   - txType: expense | income | transfer\n"+
+			"   - book: keluarga | usaha\n"+
+			"   - allocationGroup: needs | wants | savings\n"+
+			"   - priority: rendah | sedang | tinggi\n"+
+			"   - vehicleKind: mobil | motor\n"+
+			"   - homeCategory: elektronik | rumah | perabot\n"+
+			"8. KHUSUS calendar_agenda: 'title' harus singkat & bersih (buang kata pengisi seperti 'jadwal', 'agenda', 'ingatkan', serta buang tanggal/jam); ekstrak 'location' dari frasa 'di <tempat>' atau tujuan seperti 'ke Karawang'; isi 'amount': 0 kecuali user secara eksplisit menyebut budget/biaya dalam rupiah (JANGAN pernah menganggap angka tanggal seperti 'tanggal 31' sebagai amount!).\n"+
+			"9. Isi confidence ('high'|'medium'|'low') dan reasoning 1 kalimat singkat Bahasa Indonesia menjelaskan keputusan intent & field utama.\n\n"+
 			"TRANSKRIP SUARA:\n\"%s\"",
 		weekdayName,
 		famCtx.NowWIB.Format("2006-01-02"),
@@ -361,11 +370,11 @@ func (s *ToolsService) parseVoiceWithGemini(ctx context.Context, in VoiceParseIn
 			},
 			"confidence":          map[string]any{"type": "STRING", "enum": []string{"high", "medium", "low"}},
 			"reasoning":           map[string]any{"type": "STRING"},
-			"txType":              map[string]any{"type": "STRING", "enum": []string{"", "expense", "income", "transfer"}},
-			"book":                map[string]any{"type": "STRING", "enum": []string{"", "keluarga", "usaha"}},
+			"txType":              map[string]any{"type": "STRING"},
+			"book":                map[string]any{"type": "STRING"},
 			"amount":              map[string]any{"type": "INTEGER"},
 			"category":            map[string]any{"type": "STRING"},
-			"allocationGroup":     map[string]any{"type": "STRING", "enum": []string{"", "needs", "wants", "savings"}},
+			"allocationGroup":     map[string]any{"type": "STRING"},
 			"walletHint":          map[string]any{"type": "STRING"},
 			"toWalletHint":        map[string]any{"type": "STRING"},
 			"note":                map[string]any{"type": "STRING"},
@@ -376,16 +385,16 @@ func (s *ToolsService) parseVoiceWithGemini(ctx context.Context, in VoiceParseIn
 			"location":            map[string]any{"type": "STRING"},
 			"dueDate":             map[string]any{"type": "STRING"},
 			"assigneeName":        map[string]any{"type": "STRING"},
-			"priority":            map[string]any{"type": "STRING", "enum": []string{"", "rendah", "sedang", "tinggi"}},
+			"priority":            map[string]any{"type": "STRING"},
 			"quantity":            map[string]any{"type": "STRING"},
 			"url":                 map[string]any{"type": "STRING"},
 			"vehicleHint":         map[string]any{"type": "STRING"},
 			"plateNumber":         map[string]any{"type": "STRING"},
-			"vehicleKind":         map[string]any{"type": "STRING", "enum": []string{"", "mobil", "motor"}},
+			"vehicleKind":         map[string]any{"type": "STRING"},
 			"odometerKm":          map[string]any{"type": "INTEGER"},
 			"nextServiceKm":       map[string]any{"type": "INTEGER"},
 			"workshop":            map[string]any{"type": "STRING"},
-			"homeCategory":        map[string]any{"type": "STRING", "enum": []string{"", "elektronik", "rumah", "perabot"}},
+			"homeCategory":        map[string]any{"type": "STRING"},
 			"nextMaintenanceDate": map[string]any{"type": "STRING"},
 			"warrantyUntil":       map[string]any{"type": "STRING"},
 		},
@@ -419,10 +428,7 @@ func (s *ToolsService) parseVoiceWithGemini(ctx context.Context, in VoiceParseIn
 		return nil, "", err
 	}
 
-	modelsToTry := []string{s.GeminiModel()}
-	if s.GeminiModel() != "gemini-2.5-flash" {
-		modelsToTry = append(modelsToTry, "gemini-2.5-flash")
-	}
+	modelsToTry := s.geminiModelsToTry()
 
 	var (
 		body      []byte
@@ -430,7 +436,7 @@ func (s *ToolsService) parseVoiceWithGemini(ctx context.Context, in VoiceParseIn
 		lastErr   error
 	)
 	for _, model := range modelsToTry {
-		gCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
+		gCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		endpoint := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent", model)
 		httpReq, err := http.NewRequestWithContext(gCtx, http.MethodPost, endpoint, bytes.NewReader(rawReq))
 		if err != nil {
@@ -443,6 +449,7 @@ func (s *ToolsService) parseVoiceWithGemini(ctx context.Context, in VoiceParseIn
 		resp, err := http.DefaultClient.Do(httpReq)
 		if err != nil {
 			cancel()
+			log.Printf("[voice-ai] model=%s failed: %v", model, err)
 			lastErr = err
 			continue
 		}
@@ -450,14 +457,25 @@ func (s *ToolsService) parseVoiceWithGemini(ctx context.Context, in VoiceParseIn
 		_ = resp.Body.Close()
 		cancel()
 		if err != nil {
+			log.Printf("[voice-ai] model=%s read failed: %v", model, err)
 			lastErr = err
 			continue
 		}
 		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			snippet := strings.TrimSpace(string(respBody))
+			if len(snippet) > 300 {
+				snippet = snippet[:300]
+			}
+			log.Printf("[voice-ai] model=%s status=%d body=%s", model, resp.StatusCode, snippet)
 			lastErr = fmt.Errorf("gemini %s status %d", model, resp.StatusCode)
 			continue
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			snippet := strings.TrimSpace(string(respBody))
+			if len(snippet) > 300 {
+				snippet = snippet[:300]
+			}
+			log.Printf("[voice-ai] model=%s status=%d body=%s", model, resp.StatusCode, snippet)
 			return nil, "", fmt.Errorf("gemini %s status %d", model, resp.StatusCode)
 		}
 		body = respBody
@@ -1010,10 +1028,61 @@ func parseVoiceFutureDateLocal(text string, now time.Time) (dateStr string, foun
 			return now.AddDate(0, 0, n).Format("2006-01-02"), true
 		}
 	}
+	if m := waDateShortIDRegex.FindStringSubmatch(msgDateClean(text)); len(m) >= 3 {
+		day, err := strconv.Atoi(m[1])
+		month := idMonthMap[strings.ToLower(m[2])]
+		if err == nil && month >= 1 && month <= 12 && day >= 1 && day <= 31 {
+			year := now.Year()
+			explicitYear := false
+			if len(m) >= 4 && strings.TrimSpace(m[3]) != "" {
+				if y, err := strconv.Atoi(m[3]); err == nil && y >= 2000 && y <= 2100 {
+					year = y
+					explicitYear = true
+				}
+			}
+			t := time.Date(year, time.Month(month), day, 0, 0, 0, 0, wibZone)
+			if !explicitYear && t.Before(time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, wibZone).AddDate(0, 0, -1)) {
+				t = time.Date(year+1, time.Month(month), day, 0, 0, 0, 0, wibZone)
+			}
+			return t.Format("2006-01-02"), true
+		}
+	}
 	if d := extractReceiptDate(text); d != "" {
 		return d, true
 	}
 	return now.Format("2006-01-02"), false
+}
+
+func msgDateClean(text string) string {
+	return strings.TrimSpace(text)
+}
+
+var (
+	voiceDatePhraseRe = regexp.MustCompile(`(?i)\b(?:tanggal|tgl)\s+\d{1,2}(?:\s+(?:jan|januari|feb|februari|mar|maret|apr|april|mei|jun|juni|jul|juli|agu|agustus|sep|sept|september|okt|oktober|nov|november|des|desember)(?:\s+20\d{2})?)?\b`)
+	voiceDayMonthRe   = regexp.MustCompile(`(?i)\b\d{1,2}\s+(?:jan|januari|feb|februari|mar|maret|apr|april|mei|jun|juni|jul|juli|agu|agustus|sep|sept|september|okt|oktober|nov|november|des|desember)(?:\s+20\d{2})?\b`)
+	voiceRelPhraseRe  = regexp.MustCompile(`(?i)\b(?:\d+\s+(?:bulan|hari)\s+lagi|hari\s+ini|besok|lusa|kemarin|minggu\s+depan|bulan\s+depan)\b`)
+	voiceLeadFillerRe = regexp.MustCompile(`(?i)^(?:tolong\s+|catat\s+|buat(?:kan)?\s+|tambah(?:kan)?\s+)?(?:jadwal|agenda|ingatkan|pengingat)\s+`)
+	voiceDestLocRe    = regexp.MustCompile(`(?i)\b(?:pulang|pergi|berangkat|jalan|trip|liburan|mudik)\s+ke\s+(.+?)(?:\s+(?:tanggal|tgl|jam|pukul|besok|lusa|hari ini|minggu depan|bulan depan|budget|anggaran|biaya)\b|$)`)
+)
+
+func stripDatesForAmount(text string) string {
+	s := voiceDatePhraseRe.ReplaceAllString(text, " ")
+	s = voiceDayMonthRe.ReplaceAllString(s, " ")
+	s = voiceTimeRegex.ReplaceAllString(s, " ")
+	s = voiceRelPhraseRe.ReplaceAllString(s, " ")
+	return s
+}
+
+func capitalizeFirst(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	r := []rune(s)
+	if r[0] >= 'a' && r[0] <= 'z' {
+		r[0] = r[0] - ('a' - 'A')
+	}
+	return string(r)
 }
 
 func parseVoiceLocalFallback(in VoiceParseInput, famCtx VoiceFamilyContext) *VoiceRawOutput {
@@ -1034,7 +1103,7 @@ func parseVoiceLocalFallback(in VoiceParseInput, famCtx VoiceFamilyContext) *Voi
 			intent = "calendar_belanja"
 		case strings.Contains(lower, "jangan lupa") || strings.Contains(lower, "to-do") || strings.Contains(lower, "todo") || strings.Contains(lower, "tugas"):
 			intent = "calendar_todo"
-		case strings.Contains(lower, "ingatkan") || strings.Contains(lower, "jadwal") || strings.Contains(lower, "agenda") || strings.Contains(lower, "janji") || strings.Contains(lower, "imunisasi") || strings.Contains(lower, "kontrol dokter") || voiceTimeRegex.MatchString(lower):
+		case strings.Contains(lower, "ingatkan") || strings.Contains(lower, "jadwal") || strings.Contains(lower, "agenda") || strings.Contains(lower, "janji") || strings.Contains(lower, "imunisasi") || strings.Contains(lower, "kontrol dokter") || voiceTimeRegex.MatchString(lower) || ((dateFound || strings.Contains(lower, "tanggal") || strings.Contains(lower, "tgl")) && !strings.Contains(lower, "beli") && !strings.Contains(lower, "bayar") && !strings.Contains(lower, "gaji") && !strings.Contains(lower, "transfer") && !strings.Contains(lower, "jual") && !strings.Contains(lower, "omzet") && !strings.Contains(lower, "terima") && !strings.Contains(lower, "masuk")):
 			intent = "calendar_agenda"
 		default:
 			intent = "transaction"
@@ -1042,11 +1111,14 @@ func parseVoiceLocalFallback(in VoiceParseInput, famCtx VoiceFamilyContext) *Voi
 	}
 
 	km := parseVoiceKmLocal(msg)
-	cleanedForAmount := msg
+	cleanedForAmount := stripDatesForAmount(msg)
 	if km > 0 {
 		cleanedForAmount = voiceKmRegex.ReplaceAllString(cleanedForAmount, " ")
 	}
 	amount := parseIndonesianAmount(cleanedForAmount)
+	if intent != "transaction" && amount < 1000 {
+		amount = 0
+	}
 
 	out := &VoiceRawOutput{
 		Intent:     intent,
@@ -1124,9 +1196,20 @@ func parseVoiceLocalFallback(in VoiceParseInput, famCtx VoiceFamilyContext) *Voi
 		if t, err := time.ParseInLocation("2006-01-02T15:04", out.StartAt, wibZone); err == nil {
 			out.EndAt = t.Add(time.Hour).Format("2006-01-02T15:04")
 		}
-		locRe := regexp.MustCompile(`(?i)\bdi\s+(.+?)(?:\s+(?:jam|pukul|besok|lusa|hari ini|minggu depan|bulan depan|budget|anggaran|biaya)\b|$)`)
+		locRe := regexp.MustCompile(`(?i)\bdi\s+(.+?)(?:\s+(?:tanggal|tgl|jam|pukul|besok|lusa|hari ini|minggu depan|bulan depan|budget|anggaran|biaya)\b|$)`)
 		if lm := locRe.FindStringSubmatch(msg); len(lm) == 2 {
 			out.Location = strings.TrimSpace(lm[1])
+		} else if dm := voiceDestLocRe.FindStringSubmatch(msg); len(dm) == 2 {
+			out.Location = strings.TrimSpace(dm[1])
+		}
+		cleanTitle := voiceLeadFillerRe.ReplaceAllString(msg, "")
+		cleanTitle = voiceDatePhraseRe.ReplaceAllString(cleanTitle, " ")
+		cleanTitle = voiceDayMonthRe.ReplaceAllString(cleanTitle, " ")
+		cleanTitle = voiceTimeRegex.ReplaceAllString(cleanTitle, " ")
+		cleanTitle = voiceRelPhraseRe.ReplaceAllString(cleanTitle, " ")
+		cleanTitle = strings.Join(strings.Fields(strings.Trim(cleanTitle, " ,.-")), " ")
+		if cleanTitle != "" {
+			out.Title = capitalizeFirst(cleanTitle)
 		}
 
 	case "calendar_todo":

@@ -590,10 +590,7 @@ TEKS REKAP WA:
 		return nil, "", err
 	}
 
-	modelsToTry := []string{s.GeminiModel()}
-	if s.GeminiModel() != "gemini-2.5-flash" {
-		modelsToTry = append(modelsToTry, "gemini-2.5-flash")
-	}
+	modelsToTry := s.geminiModelsToTry()
 
 	var lastErr error
 	for _, model := range modelsToTry {
@@ -684,40 +681,56 @@ func (s *ToolsService) askGeminiFinancialQA(ctx context.Context, familyID, quest
 		},
 	}
 	rawReq, _ := json.Marshal(reqBody)
-	gCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	endpoint := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent", s.GeminiModel())
-	httpReq, err := http.NewRequestWithContext(gCtx, http.MethodPost, endpoint, bytes.NewReader(rawReq))
-	if err != nil {
-		return "", err
+	var lastErr error
+	for _, model := range s.geminiModelsToTry() {
+		gCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		endpoint := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent", model)
+		httpReq, err := http.NewRequestWithContext(gCtx, http.MethodPost, endpoint, bytes.NewReader(rawReq))
+		if err != nil {
+			cancel()
+			return "", err
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		httpReq.Header.Set("x-goog-api-key", s.geminiAPIKey)
+		resp, err := http.DefaultClient.Do(httpReq)
+		if err != nil {
+			cancel()
+			lastErr = err
+			continue
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		_ = resp.Body.Close()
+		cancel()
+		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			lastErr = fmt.Errorf("gemini qa %s status %d", model, resp.StatusCode)
+			continue
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return "", fmt.Errorf("gemini qa %s status %d", model, resp.StatusCode)
+		}
+		var gResp struct {
+			Candidates []struct {
+				Content struct {
+					Parts []struct {
+						Text string `json:"text"`
+					} `json:"parts"`
+				} `json:"content"`
+			} `json:"candidates"`
+		}
+		if err := json.Unmarshal(body, &gResp); err != nil {
+			lastErr = err
+			continue
+		}
+		if len(gResp.Candidates) == 0 || len(gResp.Candidates[0].Content.Parts) == 0 {
+			lastErr = errors.New("empty qa response")
+			continue
+		}
+		return strings.TrimSpace(gResp.Candidates[0].Content.Parts[0].Text), nil
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("x-goog-api-key", s.geminiAPIKey)
-	resp, err := http.DefaultClient.Do(httpReq)
-	if err != nil {
-		return "", err
+	if lastErr != nil {
+		return "", lastErr
 	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("gemini qa status %d", resp.StatusCode)
-	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	var gResp struct {
-		Candidates []struct {
-			Content struct {
-				Parts []struct {
-					Text string `json:"text"`
-				} `json:"parts"`
-			} `json:"content"`
-		} `json:"candidates"`
-	}
-	if err := json.Unmarshal(body, &gResp); err != nil {
-		return "", err
-	}
-	if len(gResp.Candidates) == 0 || len(gResp.Candidates[0].Content.Parts) == 0 {
-		return "", errors.New("empty qa response")
-	}
-	return strings.TrimSpace(gResp.Candidates[0].Content.Parts[0].Text), nil
+	return "", errors.New("empty qa response")
 }
 
 // ParseWARecap parses, validates, reconciles subtotals, and checks duplicates WITHOUT writing to the database.

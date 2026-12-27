@@ -71,7 +71,7 @@ func Load() (*Config, error) {
 		FirebaseProjectID:       strings.TrimSpace(os.Getenv("FIREBASE_PROJECT_ID")),
 		FirebaseCredentialsJSON: strings.TrimSpace(os.Getenv("FIREBASE_CREDENTIALS_JSON")),
 		GeminiAPIKey:            strings.TrimSpace(os.Getenv("GEMINI_API_KEY")),
-		GeminiModel:             getEnv("GEMINI_MODEL", "gemini-2.5-pro"),
+		GeminiModel:             getEnv("GEMINI_MODEL", "gemini-2.5-flash"),
 	}, nil
 }
 

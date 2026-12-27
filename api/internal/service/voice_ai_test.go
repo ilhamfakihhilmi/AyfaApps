@@ -250,6 +250,7 @@ func TestParseVoiceLocalFallback(t *testing.T) {
 		{"belanja", "daftar belanja beras 5 kg 75rb", "calendar_belanja", "calendar"},
 		{"servis", "servis mobil ganti oli di bengkel resmi 650rb km 45000", "maintenance_servis", "maintenance"},
 		{"rumah", "cuci ac kamar utama 3 bulan lagi", "maintenance_rumah", "maintenance"},
+		{"agenda karawang", "jadwal pulang ke Karawang tanggal 31 Desember", "calendar_agenda", "calendar"},
 	}
 
 	for _, tc := range cases {
@@ -273,6 +274,48 @@ func TestParseVoiceLocalFallback(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("agenda date without year and no fake budget", func(t *testing.T) {
+		res, err := tools.ParseVoice(ctx, "fam-ayfa-demo", VoiceParseInput{
+			Transcript: "jadwal pulang ke Karawang tanggal 31 Desember",
+			Context:    "auto",
+			ClientDate: "2026-12-27",
+		})
+		if err != nil {
+			t.Fatalf("ParseVoice failed: %v", err)
+		}
+		ag := res.CalendarAgenda
+		if ag == nil {
+			t.Fatalf("expected CalendarAgenda, got %+v", res)
+		}
+		if ag.StartAt != "2026-12-31T09:00" || ag.EndAt != "2026-12-31T10:00" {
+			t.Fatalf("unexpected agenda time: %s - %s", ag.StartAt, ag.EndAt)
+		}
+		if ag.Location != "Karawang" {
+			t.Fatalf("expected location Karawang, got %q", ag.Location)
+		}
+		if ag.BudgetAmount != 0 {
+			t.Fatalf("expected budget 0 (not date number), got %d", ag.BudgetAmount)
+		}
+		if ag.Title != "Pulang ke Karawang" {
+			t.Fatalf("expected clean title 'Pulang ke Karawang', got %q", ag.Title)
+		}
+	})
+
+	t.Run("agenda wraps to next year when month already passed", func(t *testing.T) {
+		res, err := tools.ParseVoice(ctx, "fam-ayfa-demo", VoiceParseInput{
+			Transcript: "pulang ke Karawang tanggal 5 Januari",
+			Context:    "auto",
+			ClientDate: "2026-12-27",
+		})
+		if err != nil {
+			t.Fatalf("ParseVoice failed: %v", err)
+		}
+		ag := res.CalendarAgenda
+		if ag == nil || ag.StartAt != "2027-01-05T09:00" || ag.BudgetAmount != 0 {
+			t.Fatalf("unexpected next-year agenda: %+v", ag)
+		}
+	})
 }
 
 func TestParseVoiceForcedContext(t *testing.T) {

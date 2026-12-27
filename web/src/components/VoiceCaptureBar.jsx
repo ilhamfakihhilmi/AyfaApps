@@ -6,8 +6,10 @@ import { Button } from './UI';
 function voiceBadgeLabel(aiMeta) {
   if (!aiMeta) return '';
   if (aiMeta.extractionSource === 'gemini') {
-    if (String(aiMeta.extractionModel || '').includes('flash')) return 'Gemini Flash';
-    return 'Gemini 2.5 Pro';
+    const m = String(aiMeta.extractionModel || '').toLowerCase();
+    if (m.includes('pro')) return 'Gemini Pro';
+    if (m.includes('flash')) return 'Gemini Flash';
+    return 'Gemini AI';
   }
   return 'Parser Lokal';
 }
@@ -136,7 +138,7 @@ export function VoiceCaptureBar({ open, autoStart = false, exampleHint = '', bus
       ) : busy ? (
         <div className="flex items-center gap-2 text-xs font-semibold text-teal-deep dark:text-teal-200 py-0.5">
           <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-          <span>Gemini 2.5 Pro sedang menganalisis suara...</span>
+          <span>Gemini AI sedang menganalisis suara...</span>
         </div>
       ) : appliedText ? (
         <div className="space-y-1.5">

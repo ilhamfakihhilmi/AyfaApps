@@ -86,8 +86,10 @@ const INTENT_LABELS = {
 function aiModelLabel(aiResult) {
   if (!aiResult) return '';
   if (aiResult.extractionSource === 'gemini') {
-    if (String(aiResult.extractionModel || '').includes('flash')) return 'Gemini Flash';
-    return 'Gemini 2.5 Pro';
+    const m = String(aiResult.extractionModel || '').toLowerCase();
+    if (m.includes('pro')) return 'Gemini Pro';
+    if (m.includes('flash')) return 'Gemini Flash';
+    return 'Gemini AI';
   }
   return 'Mode Lokal';
 }
@@ -700,7 +702,7 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
           ) : voiceBusy ? (
             <div className="flex items-center gap-2 text-xs font-semibold text-teal-deep dark:text-teal-200 py-0.5">
               <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-              <span>Gemini 2.5 Pro sedang memilah maksud suara...</span>
+              <span>Gemini AI sedang memilah maksud suara...</span>
             </div>
           ) : voiceApplied ? (
             <div className="space-y-1.5">
@@ -766,7 +768,7 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
           ) : (
             <div className="flex items-center justify-between gap-2">
               <p className="text-[11px] text-slate-700 dark:text-slate-200 leading-snug">
-                Otomatis bedakan <strong>Transaksi</strong>, <strong>Kalender</strong> & <strong>Maintenance</strong> dengan Gemini Pro.
+                Otomatis bedakan <strong>Transaksi</strong>, <strong>Kalender</strong> & <strong>Maintenance</strong> dengan Gemini AI.
               </p>
               <button
                 type="button"
