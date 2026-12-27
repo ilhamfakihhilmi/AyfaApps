@@ -42,6 +42,13 @@ const PRESETS = [
   { kind: 'custom', title: 'Pengingat Custom', scheduleMode: 'one_time', intervalMinutes: 60, recipientScope: 'both', important: false },
 ];
 
+function toLocalDateTimeInput(dateOrIso) {
+  const d = dateOrIso instanceof Date ? dateOrIso : new Date(dateOrIso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function formatClock(iso) {
   if (!iso) return '-';
   const d = new Date(iso);
@@ -88,13 +95,14 @@ export function RemindersSection({ child, nightMode = false }) {
 
   const openCreateFromPreset = (preset) => {
     setEditing(null);
+    const mode = preset?.scheduleMode || 'interval';
     setForm({
       kind: preset?.kind || 'breastfeed',
       title: preset?.title || '',
-      scheduleMode: preset?.scheduleMode || 'interval',
+      scheduleMode: mode,
       intervalMinutes: preset?.intervalMinutes || 180,
       fixedTimesText: (preset?.fixedTimes || ['08:00', '20:00']).join(', '),
-      nextTriggerAt: '',
+      nextTriggerAt: mode === 'one_time' ? toLocalDateTimeInput(new Date(Date.now() + 5 * 60 * 1000)) : '',
       recipientScope: preset?.recipientScope || 'both',
       important: Boolean(preset?.important),
       notes: '',
@@ -110,7 +118,7 @@ export function RemindersSection({ child, nightMode = false }) {
       scheduleMode: rem.scheduleMode || 'interval',
       intervalMinutes: rem.intervalMinutes || 180,
       fixedTimesText: Array.isArray(rem.fixedTimes) && rem.fixedTimes.length > 0 ? rem.fixedTimes.join(', ') : '08:00, 20:00',
-      nextTriggerAt: rem.nextTriggerAt ? rem.nextTriggerAt.slice(0, 16) : '',
+      nextTriggerAt: rem.nextTriggerAt ? toLocalDateTimeInput(rem.nextTriggerAt) : '',
       recipientScope: rem.recipientScope || 'both',
       important: Boolean(rem.important),
       notes: rem.notes || '',
@@ -144,6 +152,10 @@ export function RemindersSection({ child, nightMode = false }) {
       } else {
         await api.post(`/families/${familyId}/children/${child.id}/reminders`, payload);
         toast('Pengingat berhasil dibuat!', 'success');
+      }
+      if (payload.nextTriggerAt && new Date(payload.nextTriggerAt).getTime() <= Date.now() + 5000) {
+        await api.post(`/families/${familyId}/notifications/evaluate`, {}).catch(() => {});
+        await queryClient.refetchQueries({ queryKey: ['notifications'] });
       }
       refreshAll();
       setSheetOpen(false);
@@ -205,12 +217,18 @@ export function RemindersSection({ child, nightMode = false }) {
     try {
       const res = await api.post(`/families/${familyId}/notifications/evaluate`, {});
       refreshAll();
-      toast(
-        res?.created > 0
-          ? `${res.created} pengingat baru masuk ke Pusat Notifikasi!`
-          : 'Semua pengingat & stok sudah dicek — belum ada peringatan baru.',
-        res?.created > 0 ? 'success' : 'info'
-      );
+      await queryClient.refetchQueries({ queryKey: ['notifications'] });
+      if (res?.created > 0) {
+        const permOk = typeof Notification !== 'undefined' && Notification.permission === 'granted';
+        toast(
+          permOk
+            ? `${res.created} pengingat baru dikirim ke bar notifikasi HP & Kotak Masuk!`
+            : `${res.created} pengingat baru masuk ke Kotak Masuk. Aktifkan izin notifikasi perangkat agar muncul di bar HP.`,
+          permOk ? 'success' : 'info'
+        );
+      } else {
+        toast('Semua pengingat & stok sudah dicek — belum ada peringatan yang jatuh tempo.', 'info');
+      }
     } catch (err) {
       toast(err.message || 'Gagal memeriksa pengingat.', 'error');
     } finally {

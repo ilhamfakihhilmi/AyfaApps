@@ -13,6 +13,7 @@ import {
 import { useApp } from '../../app/AppContext';
 import { api } from '../../lib/api';
 import { requestPushNotificationPermission } from '../../lib/firebase';
+import { getNotificationPermissionState, showDeviceNotification } from '../../lib/osNotify';
 import { BottomSheet } from '../../components/BottomSheet';
 import { Badge, Button, Card, EmptyState, Skeleton } from '../../components/UI';
 import { Input } from '../../components/FormFields';
@@ -69,6 +70,7 @@ export function NotificationCenterSheet({ open, onClose, highlightNotifId = '' }
   const queryClient = useQueryClient();
   const [tab, setTab] = useState('inbox'); // 'inbox' | 'settings'
   const [busy, setBusy] = useState(false);
+  const [permState, setPermState] = useState(() => getNotificationPermissionState());
 
   const { data: notifData, isLoading: loadingInbox } = useQuery({
     queryKey: ['notifications'],
@@ -135,16 +137,17 @@ export function NotificationCenterSheet({ open, onClose, highlightNotifId = '' }
     setBusy(true);
     try {
       const res = await requestPushNotificationPermission();
+      setPermState(getNotificationPermissionState());
       if (!res.granted) {
         toast(res.reason, 'info');
         return;
       }
       const deviceId = getOrCreateDeviceId();
       const platform = isIOSDevice() ? 'ios_pwa' : /android/i.test(navigator.userAgent) ? 'android_pwa' : 'web';
-      const tokenStub = `web-push-${deviceId}-${Date.now()}`;
+      const tokenVal = res.fcmToken || `web-push-${deviceId}-${Date.now()}`;
       await api.post('/me/devices', {
         deviceId,
-        token: tokenStub,
+        token: tokenVal,
         platform,
         userAgent: navigator.userAgent.slice(0, 120),
       });
@@ -152,6 +155,38 @@ export function NotificationCenterSheet({ open, onClose, highlightNotifId = '' }
       toast('Perangkat terdaftar untuk menerima notifikasi!', 'success');
     } catch (err) {
       toast(err.message || 'Gagal mengaktifkan notifikasi perangkat.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTestBarNotif = async () => {
+    setBusy(true);
+    try {
+      let state = getNotificationPermissionState();
+      if (state === 'default') {
+        await requestPushNotificationPermission();
+        state = getNotificationPermissionState();
+      }
+      setPermState(state);
+      const res = await showDeviceNotification({
+        id: `test-${Date.now()}`,
+        title: 'AyFa • Tes Notifikasi Si Kecil',
+        body: 'Berhasil! Pengingat jadwal Si Kecil akan tampil di bar HP Anda seperti ini.',
+        tag: 'ayfa-test-bar',
+        openPath: '/si-kecil?openNotif=1',
+        actions: [
+          { action: 'done', title: 'Sudah' },
+          { action: 'snooze', title: 'Tunda 15 menit' },
+        ],
+        important: true,
+        category: 'test',
+      });
+      if (res.ok) {
+        toast('Notifikasi tes dikirim ke bar HP! Silakan tarik bar notifikasi Anda.', 'success');
+      } else {
+        toast(res.reason || 'Notifikasi belum bisa tampil di bar HP.', 'error');
+      }
     } finally {
       setBusy(false);
     }
@@ -359,9 +394,19 @@ export function NotificationCenterSheet({ open, onClose, highlightNotifId = '' }
 
             {/* Device Push Registration & iOS Guidance */}
             <Card className="p-3.5 space-y-2.5">
-              <p className="text-xs font-extrabold flex items-center gap-1.5">
-                <Smartphone className="w-4 h-4 text-teal-deep dark:text-teal-300" /> Notifikasi Perangkat (Push)
-              </p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-extrabold flex items-center gap-1.5">
+                  <Smartphone className="w-4 h-4 text-teal-deep dark:text-teal-300" /> Notifikasi Perangkat (Bar HP)
+                </p>
+                <Badge tone={permState === 'granted' ? 'sage' : permState === 'denied' ? 'rose' : 'amber'}>
+                  {permState === 'granted' ? 'Aktif' : permState === 'denied' ? 'Diblokir' : 'Belum Aktif'}
+                </Badge>
+              </div>
+              {permState === 'denied' && (
+                <p className="text-[11px] text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 rounded-xl p-2.5 border border-rose-200 dark:border-rose-800">
+                  Izin notifikasi diblokir. Buka <strong>Pengaturan HP → Aplikasi → Chrome/AyFa → Notifikasi</strong> lalu pilih <strong>Izinkan</strong>.
+                </p>
+              )}
               {iosNotInstalled ? (
                 <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-3 text-[11px] text-amber-900 dark:text-amber-100 space-y-1">
                   <p className="font-bold">Panduan iPhone / iPad (iOS)</p>
@@ -370,9 +415,14 @@ export function NotificationCenterSheet({ open, onClose, highlightNotifId = '' }
                   <p>3. Buka AyFa dari Home Screen, lalu aktifkan notifikasi di sini.</p>
                 </div>
               ) : (
-                <Button onClick={handleEnableDevicePush} disabled={busy} className="w-full text-xs">
-                  Aktifkan Notifikasi Perangkat
-                </Button>
+                <div className="space-y-2">
+                  <Button onClick={handleEnableDevicePush} disabled={busy} className="w-full text-xs">
+                    {permState === 'granted' ? 'Daftarkan Ulang Perangkat' : 'Aktifkan Notifikasi Perangkat'}
+                  </Button>
+                  <Button variant="soft" onClick={handleTestBarNotif} disabled={busy} className="w-full text-xs">
+                    <Bell className="w-3.5 h-3.5" /> Tes Notifikasi di Bar HP
+                  </Button>
+                </div>
               )}
 
               {devices.length > 0 && (

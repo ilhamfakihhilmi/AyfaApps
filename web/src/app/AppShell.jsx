@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useApp } from './AppContext';
 import { api } from '../lib/api';
+import { hasShownOSNotif, markShownOSNotif, showDeviceNotification } from '../lib/osNotify';
 import { AyFaLogo } from '../components/UI';
 import { QuickAddSheet } from '../components/QuickAddSheet';
 import { AccountFamilySheet } from '../components/AccountFamilySheet';
@@ -58,56 +59,111 @@ export function AppShell() {
   const [activeTxNotif, setActiveTxNotif] = useState(null);
   const shownTxNotifIdsRef = useRef(new Set());
 
+  const { data: notifPrefs } = useQuery({
+    queryKey: ['notificationPrefs'],
+    queryFn: () => api.get('/me/notification-prefs'),
+    enabled: Boolean(user && family?.id),
+    staleTime: 60 * 1000,
+  });
+
   const { data: notifData } = useQuery({
     queryKey: ['notifications'],
-    queryFn: () => api.get('/notifications?limit=25'),
+    queryFn: () => api.get('/notifications?limit=40'),
     enabled: Boolean(user && family?.id),
+    refetchInterval: 30000,
   });
-  const pendingTxNotifs = (Array.isArray(notifData?.items) ? notifData.items : []).filter(
+  const allNotifs = Array.isArray(notifData?.items) ? notifData.items : [];
+  const unreadNotifCount = notifData?.unreadCount ?? allNotifs.filter((n) => n.status === 'unread').length;
+  const pendingTxNotifs = allNotifs.filter(
     (n) => n.actionType === 'tx_confirm' && n.status === 'unread'
   );
+
+  // Periodically evaluate due Si Kecil reminders & smart alerts globally (every 25s while visible)
+  useEffect(() => {
+    if (!user || !family?.id || !isOnline) return undefined;
+    let cancelled = false;
+    const runEvaluate = () => {
+      if (cancelled || document.visibilityState !== 'visible') return;
+      api
+        .post(`/families/${family.id}/notifications/evaluate`, {})
+        .then((res) => {
+          if (cancelled) return;
+          if (res?.created > 0) {
+            queryClient.invalidateQueries({ queryKey: ['notifications'] });
+            queryClient.invalidateQueries({ queryKey: ['childReminders', family.id] });
+          }
+        })
+        .catch(() => {});
+    };
+    runEvaluate();
+    const intervalId = setInterval(runEvaluate, 25000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') runEvaluate();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      cancelled = true;
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [user, family?.id, isOnline, queryClient]);
 
   // Auto-open confirmation sheet when user clicks a notification (?txNotif=...)
   useEffect(() => {
     const txNotifId = searchParams.get('txNotif');
     if (!txNotifId) return;
-    const list = Array.isArray(notifData?.items) ? notifData.items : [];
-    const found = list.find((n) => n.id === txNotifId);
+    const found = allNotifs.find((n) => n.id === txNotifId);
     if (found) {
       setActiveTxNotif(found);
       const next = new URLSearchParams(searchParams);
       next.delete('txNotif');
       setSearchParams(next, { replace: true });
     }
-  }, [searchParams, notifData, setSearchParams]);
+  }, [searchParams, allNotifs, setSearchParams]);
 
-  // Fire a real OS/browser notification for newly arrived tx_confirm items when permission granted
+  // Fire real OS/status-bar notifications for ALL newly arrived unread items (Si Kecil, reminders, partner activity, tx_confirm)
   useEffect(() => {
-    if (pendingTxNotifs.length === 0) return;
+    if (allNotifs.length === 0) return;
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-    for (const n of pendingTxNotifs) {
-      if (shownTxNotifIdsRef.current.has(n.id)) continue;
+    if (notifPrefs && notifPrefs.enabled === false) return;
+
+    const useSafeText = notifPrefs?.lockScreenSafeText !== false;
+    for (const n of allNotifs) {
+      if (n.status !== 'unread') continue;
+      if (shownTxNotifIdsRef.current.has(n.id) || hasShownOSNotif(n.id)) continue;
+
       shownTxNotifIdsRef.current.add(n.id);
-      const title = n.safeLockTitle || 'AyFa • Transaksi Terdeteksi';
-      const body = n.safeLockBody || 'Apakah ingin memasukkan transaksi ini ke rekap AyFa? Ketuk untuk konfirmasi.';
-      const data = { notifId: n.id, openPath: `/?txNotif=${n.id}`, category: 'tx_capture' };
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.ready
-          .then((reg) => reg.showNotification(title, { body, icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', data, tag: n.id }))
-          .catch(() => {});
-      } else {
-        try {
-          const osNotif = new Notification(title, { body, icon: '/icons/icon-192.png', tag: n.id });
-          osNotif.onclick = () => {
-            window.focus();
-            setActiveTxNotif(n);
-          };
-        } catch {
-          // ignore
-        }
-      }
+      markShownOSNotif(n.id);
+
+      const isTx = n.actionType === 'tx_confirm';
+      const isReminder = n.actionType === 'reminder_confirm';
+      const title = useSafeText
+        ? n.safeLockTitle || n.title || 'AyFa • Si Kecil'
+        : n.title || n.safeLockTitle || 'AyFa • Si Kecil';
+      const body = useSafeText
+        ? n.safeLockBody || n.body || 'Ada pengingat baru di ruang keluarga AyFa.'
+        : n.body || n.safeLockBody || 'Ada pengingat baru di ruang keluarga AyFa.';
+      const openPath = isTx ? `/?txNotif=${n.id}` : `/si-kecil?notifId=${n.id}`;
+      const actions = isReminder
+        ? [
+            { action: 'done', title: 'Sudah' },
+            { action: 'snooze', title: 'Tunda 15 menit' },
+          ]
+        : [];
+
+      showDeviceNotification({
+        id: n.id,
+        title,
+        body,
+        tag: n.reminderId || n.id,
+        openPath,
+        actions,
+        important: Boolean(n.important),
+        category: n.category || (isTx ? 'tx_capture' : 'si_kecil'),
+        data: { reminderId: n.reminderId || '' },
+      });
     }
-  }, [pendingTxNotifs]);
+  }, [allNotifs, notifPrefs]);
 
   const dismissTxNotif = async (notif) => {
     try {
@@ -168,6 +224,19 @@ export function AppShell() {
               className="touch-target flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-dark-border"
             >
               <Search className="w-4.5 h-4.5 w-[18px] h-[18px]" />
+            </button>
+            <button
+              onClick={() => navigate('/si-kecil?openNotif=1')}
+              aria-label={`Notifikasi${unreadNotifCount > 0 ? ` (${unreadNotifCount} baru)` : ''}`}
+              title="Pusat Notifikasi Si Kecil"
+              className="relative touch-target flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-dark-border"
+            >
+              <Bell className="w-[18px] h-[18px]" />
+              {unreadNotifCount > 0 && (
+                <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-coral text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums leading-none">
+                  {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
+                </span>
+              )}
             </button>
             <button
               onClick={toggleSimpleMode}

@@ -35,5 +35,25 @@ export async function requestPushNotificationPermission() {
   if (res !== 'granted') {
     return { granted: false, reason: 'Izin notifikasi ditolak.' };
   }
-  return { granted: true, reason: 'Notifikasi aktif! Di iOS, pastikan AyFa sudah dipasang ke Home Screen.' };
+
+  let fcmToken = '';
+  const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY;
+  if (isFirebaseConfigured && app && vapidKey && 'serviceWorker' in navigator) {
+    try {
+      const { getMessaging, getToken, isSupported } = await import('firebase/messaging');
+      if (await isSupported()) {
+        const reg = await navigator.serviceWorker.ready;
+        const messaging = getMessaging(app);
+        fcmToken = await getToken(messaging, { vapidKey, serviceWorkerRegistration: reg });
+      }
+    } catch {
+      // Optional FCM token lookup failed; fallback device registration still works
+    }
+  }
+
+  return {
+    granted: true,
+    fcmToken,
+    reason: 'Notifikasi aktif! Di iOS, pastikan AyFa sudah dipasang ke Home Screen.',
+  };
 }

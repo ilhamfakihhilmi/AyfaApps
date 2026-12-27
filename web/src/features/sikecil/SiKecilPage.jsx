@@ -59,18 +59,48 @@ export function SiKecilPage() {
   const [babyTab, setBabyTab] = useState('harian'); // 'harian' | 'asip' | 'pengingat' | 'tumbuh' | 'imunisasi' | 'mpasi' | 'momen' | 'kesehatan' | 'dokumen' | 'kebutuhan'
   const [pdfBusy, setPdfBusy] = useState(false);
 
-  // Auto-open notification confirmation screen when clicked from push notification
+  // Auto-open notification confirmation screen or run OS notification action button (Sudah / Tunda 15m)
   useEffect(() => {
+    const openNotif = searchParams.get('openNotif');
     const nid = searchParams.get('notifId');
-    if (nid) {
-      setHighlightNotifId(nid);
+    const action = searchParams.get('action');
+
+    if (openNotif === '1') {
       setNotifOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('openNotif');
+      setSearchParams(next, { replace: true });
+      return;
+    }
+
+    if (nid) {
       const next = new URLSearchParams(searchParams);
       next.delete('notifId');
       next.delete('action');
       setSearchParams(next, { replace: true });
+
+      if (action === 'done' || action === 'snooze') {
+        api
+          .post(`/notifications/${nid}/action`, { action, snoozeMinutes: 15 })
+          .then(() => {
+            queryClient.invalidateQueries({ queryKey: ['notifications'] });
+            queryClient.invalidateQueries({ queryKey: ['childReminders', familyId] });
+            toast(
+              action === 'done' ? 'Pengingat ditandai sudah!' : 'Pengingat ditunda 15 menit.',
+              'success'
+            );
+          })
+          .catch((err) => {
+            setHighlightNotifId(nid);
+            setNotifOpen(true);
+            toast(err.message || 'Buka layar konfirmasi untuk melanjutkan.', 'info');
+          });
+      } else {
+        setHighlightNotifId(nid);
+        setNotifOpen(true);
+      }
     }
-  }, [searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams, queryClient, familyId, toast]);
 
   // Throttled smart alert evaluation on Si Kecil mount (every 5 minutes)
   useEffect(() => {
