@@ -330,7 +330,7 @@ export function NotificationCenterSheet({ open, onClose, highlightNotifId = '' }
                 <Lock className="w-4 h-4 text-teal-deep dark:text-teal-300 shrink-0 mt-0.5" />
                 <label className="flex-1 flex items-center justify-between gap-2 cursor-pointer">
                   <span className="text-[11px] leading-snug">
-                    <strong>Privasi Layar Kunci:</strong> sembunyikan nama anak & detail sensitif di layar kunci.
+                    <strong>Privasi Layar Kunci:</strong> sembunyikan nama anak &amp; detail obat di layar kunci.
                   </span>
                   <input
                     type="checkbox"

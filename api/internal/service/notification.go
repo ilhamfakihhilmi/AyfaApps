@@ -1074,6 +1074,27 @@ type DispatchResult struct {
 	Skipped string `json:"skipped,omitempty"`
 }
 
+func reminderKindLabel(kind string) string {
+	switch kind {
+	case "breastfeed":
+		return "Menyusu"
+	case "pumping":
+		return "Pumping"
+	case "diaper":
+		return "Ganti Popok"
+	case "medicine":
+		return "Obat / Vitamin"
+	case "immunization":
+		return "Imunisasi"
+	case "checkup":
+		return "Kontrol"
+	case "growth":
+		return "Timbang & Ukur"
+	default:
+		return "Pengingat"
+	}
+}
+
 func (s *NotificationService) DispatchSingleReminder(ctx context.Context, familyID, childID, reminderID string, expectedVersion int64, idempotencyKey string, now time.Time) (*DispatchResult, error) {
 	rem, err := s.store.GetChildReminder(ctx, familyID, childID, reminderID)
 	if err != nil {
@@ -1094,9 +1115,26 @@ func (s *NotificationService) DispatchSingleReminder(ctx context.Context, family
 		childName = ch.Name
 	}
 
+	kindLabel := reminderKindLabel(rem.Kind)
+	cleanTitle := strings.TrimSpace(rem.Title)
+	if cleanTitle == "" {
+		cleanTitle = kindLabel
+	}
+	titleWithKind := cleanTitle
+	if rem.Kind != "custom" && !strings.Contains(strings.ToLower(cleanTitle), strings.ToLower(kindLabel)) {
+		titleWithKind = fmt.Sprintf("%s (%s)", cleanTitle, kindLabel)
+	}
+	displayTitle := fmt.Sprintf("%s • %s", titleWithKind, childName)
+	displayBody := firstNonEmpty(rem.Notes, fmt.Sprintf("Waktunya %s — ketuk Sudah atau Tunda 15 menit.", kindLabel))
+
+	// Safe lock-screen text still identifies the reminder clearly (hiding child name & sensitive drug notes).
+	safeTitle := fmt.Sprintf("AyFa • %s", titleWithKind)
+	safeBody := displayBody
+	if rem.Kind == "medicine" {
+		safeBody = "Waktunya jadwal obat/vitamin — ketuk untuk melihat detail."
+	}
+
 	recipients := s.resolveRecipientUIDs(ctx, familyID, rem)
-	safeTitle := "AyFa • Pengingat"
-	safeBody := "Ada pengingat terjadwal di ruang keluarga."
 	sent := 0
 	for _, uid := range recipients {
 		prefs, _ := s.GetPreferences(ctx, uid)
@@ -1113,8 +1151,8 @@ func (s *NotificationService) DispatchSingleReminder(ctx context.Context, family
 			ChildID:       childID,
 			ReminderID:    rem.ID,
 			Category:      rem.Kind,
-			Title:         fmt.Sprintf("%s • %s", rem.Title, childName),
-			Body:          firstNonEmpty(rem.Notes, "Ketuk Sudah jika telah dilakukan atau Tunda 15 menit."),
+			Title:         displayTitle,
+			Body:          displayBody,
 			SafeLockTitle: safeTitle,
 			SafeLockBody:  safeBody,
 			Important:     rem.Important,

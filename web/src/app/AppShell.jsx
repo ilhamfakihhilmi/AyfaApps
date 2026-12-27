@@ -127,7 +127,7 @@ export function AppShell() {
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
     if (notifPrefs && notifPrefs.enabled === false) return;
 
-    const useSafeText = notifPrefs?.lockScreenSafeText !== false;
+    const useSafeText = notifPrefs?.lockScreenSafeText === true;
     for (const n of allNotifs) {
       if (n.status !== 'unread') continue;
       if (shownTxNotifIdsRef.current.has(n.id) || hasShownOSNotif(n.id)) continue;
@@ -137,10 +137,12 @@ export function AppShell() {
 
       const isTx = n.actionType === 'tx_confirm';
       const isReminder = n.actionType === 'reminder_confirm';
-      const title = useSafeText
+      const isLegacyGenericSafe = n.safeLockBody === 'Ada pengingat terjadwal di ruang keluarga.';
+      const useSafeForThisItem = isTx || (useSafeText && !isLegacyGenericSafe);
+      const title = useSafeForThisItem
         ? n.safeLockTitle || n.title || 'AyFa • Si Kecil'
         : n.title || n.safeLockTitle || 'AyFa • Si Kecil';
-      const body = useSafeText
+      const body = useSafeForThisItem
         ? n.safeLockBody || n.body || 'Ada pengingat baru di ruang keluarga AyFa.'
         : n.body || n.safeLockBody || 'Ada pengingat baru di ruang keluarga AyFa.';
       const openPath = isTx ? `/?txNotif=${n.id}` : `/si-kecil?notifId=${n.id}`;

@@ -198,6 +198,24 @@ func TestSiKecilNotificationsAndReminders(t *testing.T) {
 		t.Fatalf("expected skipped=duplicate, got %s", wDispDup.Body.String())
 	}
 
+	// Confirm dispatched reminder notification carries specific title & kind (no ambiguous generic text)
+	intanNotifsBefore, _ := store.ListNotifications(context.Background(), "uid-intan", 50)
+	var foundSpecific bool
+	for _, n := range intanNotifsBefore {
+		if n.ReminderID == diaperRem.ID {
+			if strings.Contains(n.SafeLockBody, "Ada pengingat terjadwal") {
+				t.Fatalf("unexpected ambiguous safeLockBody: %q", n.SafeLockBody)
+			}
+			if !strings.Contains(n.SafeLockTitle, diaperRem.Title) && !strings.Contains(n.Title, diaperRem.Title) {
+				t.Fatalf("expected reminder title %q in notification, got title=%q safe=%q", diaperRem.Title, n.Title, n.SafeLockTitle)
+			}
+			foundSpecific = true
+		}
+	}
+	if !foundSpecific {
+		t.Fatalf("expected dispatched diaper reminder notification in Intan inbox")
+	}
+
 	// Fakih logs diaper -> reminder shifts forward, version increments, Intan's pending reminder notif cancelled
 	_ = doJSON(r, "POST", "/api/v1/families/"+famID+"/children/"+childID+"/activities", fakihTok, "", map[string]any{
 		"kind": "diaper", "diaperType": "dirty",
