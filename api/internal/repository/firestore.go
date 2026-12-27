@@ -16,18 +16,37 @@ import (
 	"ayfa-api/internal/domain"
 )
 
+const firestoreCacheTTL = 2 * time.Minute
+
+type cachedUser struct {
+	user      domain.User
+	expiresAt time.Time
+}
+
+type cachedFamily struct {
+	fam       domain.Family
+	expiresAt time.Time
+}
+
 // FirestoreStore implements Store using Cloud Firestore.
 // Wallet balances and transactions are updated atomically inside Firestore transactions.
 type FirestoreStore struct {
-	client *firestore.Client
-	subMu  sync.RWMutex
-	subs   map[string]map[chan domain.SyncEvent]struct{}
+	client      *firestore.Client
+	subMu       sync.RWMutex
+	subs        map[string]map[chan domain.SyncEvent]struct{}
+	cacheMu     sync.RWMutex
+	userCache   map[string]cachedUser
+	familyCache map[string]cachedFamily
+	memberCache map[string]time.Time
 }
 
 func NewFirestoreStore(client *firestore.Client) *FirestoreStore {
 	return &FirestoreStore{
-		client: client,
-		subs:   make(map[string]map[chan domain.SyncEvent]struct{}),
+		client:      client,
+		subs:        make(map[string]map[chan domain.SyncEvent]struct{}),
+		userCache:   make(map[string]cachedUser),
+		familyCache: make(map[string]cachedFamily),
+		memberCache: make(map[string]time.Time),
 	}
 }
 
@@ -109,6 +128,14 @@ func listAll[T any](ctx context.Context, col *firestore.CollectionRef) ([]T, err
 // --- Users ---
 
 func (s *FirestoreStore) GetUser(ctx context.Context, uid string) (*domain.User, error) {
+	s.cacheMu.RLock()
+	if ce, ok := s.userCache[uid]; ok && time.Now().Before(ce.expiresAt) {
+		cp := ce.user
+		s.cacheMu.RUnlock()
+		return &cp, nil
+	}
+	s.cacheMu.RUnlock()
+
 	snap, err := s.client.Collection("users").Doc(uid).Get(ctx)
 	if err != nil {
 		return nil, mapNotFound(err)
@@ -119,6 +146,9 @@ func (s *FirestoreStore) GetUser(ctx context.Context, uid string) (*domain.User,
 	}
 	u.HasPIN = u.PINHash != ""
 	u.HasPassword = u.PasswordHash != ""
+	s.cacheMu.Lock()
+	s.userCache[uid] = cachedUser{user: u, expiresAt: time.Now().Add(firestoreCacheTTL)}
+	s.cacheMu.Unlock()
 	return &u, nil
 }
 
@@ -143,6 +173,14 @@ func (s *FirestoreStore) GetUserByEmail(ctx context.Context, email string) (*dom
 
 func (s *FirestoreStore) SaveUser(ctx context.Context, user *domain.User) error {
 	_, err := s.client.Collection("users").Doc(user.UID).Set(ctx, user)
+	if err == nil {
+		u := *user
+		u.HasPIN = u.PINHash != ""
+		u.HasPassword = u.PasswordHash != ""
+		s.cacheMu.Lock()
+		s.userCache[user.UID] = cachedUser{user: u, expiresAt: time.Now().Add(firestoreCacheTTL)}
+		s.cacheMu.Unlock()
+	}
 	return err
 }
 
@@ -153,7 +191,7 @@ func (s *FirestoreStore) ListDevUsers(_ context.Context) ([]domain.User, error) 
 // --- Families, Members & Invites ---
 
 func (s *FirestoreStore) CreateFamily(ctx context.Context, fam *domain.Family, founder *domain.Member) error {
-	return s.client.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+	err := s.client.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
 		famRef := s.client.Collection("families").Doc(fam.ID)
 		memRef := famRef.Collection("members").Doc(founder.UID)
 		userRef := s.client.Collection("users").Doc(founder.UID)
@@ -165,9 +203,26 @@ func (s *FirestoreStore) CreateFamily(ctx context.Context, fam *domain.Family, f
 		}
 		return tx.Update(userRef, []firestore.Update{{Path: "familyId", Value: fam.ID}})
 	})
+	if err == nil {
+		now := time.Now()
+		s.cacheMu.Lock()
+		s.familyCache[fam.ID] = cachedFamily{fam: *fam, expiresAt: now.Add(firestoreCacheTTL)}
+		s.memberCache[fam.ID+":"+founder.UID] = now.Add(firestoreCacheTTL)
+		delete(s.userCache, founder.UID)
+		s.cacheMu.Unlock()
+	}
+	return err
 }
 
 func (s *FirestoreStore) GetFamily(ctx context.Context, familyID string) (*domain.Family, error) {
+	s.cacheMu.RLock()
+	if ce, ok := s.familyCache[familyID]; ok && time.Now().Before(ce.expiresAt) {
+		cp := ce.fam
+		s.cacheMu.RUnlock()
+		return &cp, nil
+	}
+	s.cacheMu.RUnlock()
+
 	snap, err := s.client.Collection("families").Doc(familyID).Get(ctx)
 	if err != nil {
 		return nil, mapNotFound(err)
@@ -176,6 +231,9 @@ func (s *FirestoreStore) GetFamily(ctx context.Context, familyID string) (*domai
 	if err := snap.DataTo(&fam); err != nil {
 		return nil, err
 	}
+	s.cacheMu.Lock()
+	s.familyCache[familyID] = cachedFamily{fam: fam, expiresAt: time.Now().Add(firestoreCacheTTL)}
+	s.cacheMu.Unlock()
 	return &fam, nil
 }
 
@@ -199,12 +257,23 @@ func (s *FirestoreStore) ListAllFamilyIDs(ctx context.Context) ([]string, error)
 func (s *FirestoreStore) UpdateFamily(ctx context.Context, fam *domain.Family) error {
 	_, err := s.client.Collection("families").Doc(fam.ID).Set(ctx, fam)
 	if err == nil {
+		s.cacheMu.Lock()
+		s.familyCache[fam.ID] = cachedFamily{fam: *fam, expiresAt: time.Now().Add(firestoreCacheTTL)}
+		s.cacheMu.Unlock()
 		s.publish(fam.ID, "settings", "update", nil, "Pengaturan keluarga diperbarui")
 	}
 	return err
 }
 
 func (s *FirestoreStore) IsFamilyMember(ctx context.Context, familyID, uid string) (bool, error) {
+	key := familyID + ":" + uid
+	s.cacheMu.RLock()
+	if exp, ok := s.memberCache[key]; ok && time.Now().Before(exp) {
+		s.cacheMu.RUnlock()
+		return true, nil
+	}
+	s.cacheMu.RUnlock()
+
 	snap, err := s.famCol(familyID, "members").Doc(uid).Get(ctx)
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
@@ -212,7 +281,13 @@ func (s *FirestoreStore) IsFamilyMember(ctx context.Context, familyID, uid strin
 		}
 		return false, err
 	}
-	return snap.Exists(), nil
+	exists := snap.Exists()
+	if exists {
+		s.cacheMu.Lock()
+		s.memberCache[key] = time.Now().Add(firestoreCacheTTL)
+		s.cacheMu.Unlock()
+	}
+	return exists, nil
 }
 
 func (s *FirestoreStore) ListMembers(ctx context.Context, familyID string) ([]domain.Member, error) {
@@ -227,6 +302,10 @@ func (s *FirestoreStore) AddMember(ctx context.Context, familyID string, m *doma
 		return tx.Set(s.client.Collection("users").Doc(m.UID), map[string]any{"familyId": familyID}, firestore.MergeAll)
 	})
 	if err == nil {
+		s.cacheMu.Lock()
+		s.memberCache[familyID+":"+m.UID] = time.Now().Add(firestoreCacheTTL)
+		delete(s.userCache, m.UID)
+		s.cacheMu.Unlock()
 		s.publish(familyID, "members", "create", m, fmt.Sprintf("%s bergabung ke ruang keluarga", m.DisplayName))
 	}
 	return err
@@ -244,6 +323,9 @@ func (s *FirestoreStore) UpdateMemberProfile(ctx context.Context, familyID, uid,
 		}
 		return err
 	}
+	s.cacheMu.Lock()
+	delete(s.userCache, uid)
+	s.cacheMu.Unlock()
 	s.publish(familyID, "members", "update", &domain.Member{
 		UID:         uid,
 		DisplayName: displayName,
@@ -1653,13 +1735,26 @@ func (s *FirestoreStore) DeleteDeviceToken(ctx context.Context, uid, deviceID st
 
 func (s *FirestoreStore) ListNotifications(ctx context.Context, uid string, limit int) ([]domain.InAppNotification, error) {
 	col := s.client.Collection("users").Doc(uid).Collection("private").Doc("inbox").Collection("items")
-	items, err := listAll[domain.InAppNotification](ctx, col)
-	if err != nil {
-		return nil, err
+	q := col.OrderBy("updatedAt", firestore.Desc)
+	if limit > 0 {
+		q = q.Limit(limit)
 	}
-	sort.Slice(items, func(i, j int) bool { return items[i].UpdatedAt.After(items[j].UpdatedAt) })
-	if limit > 0 && len(items) > limit {
-		items = items[:limit]
+	iter := q.Documents(ctx)
+	defer iter.Stop()
+	items := make([]domain.InAppNotification, 0)
+	for {
+		doc, err := iter.Next()
+		if err == iterator.Done {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		var n domain.InAppNotification
+		if err := doc.DataTo(&n); err != nil {
+			return nil, err
+		}
+		items = append(items, n)
 	}
 	return items, nil
 }

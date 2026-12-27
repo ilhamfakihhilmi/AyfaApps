@@ -16,6 +16,10 @@ export function AppProvider({ children }) {
   const [token, setToken] = useState(() => localStorage.getItem('ayfa_auth_token') || '');
   const tokenRef = useRef(token);
   const [user, setUser] = useState(null);
+  const userRef = useRef(user);
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
   const [family, setFamily] = useState(null);
   const [mode, setMode] = useState('dev');
   const [aiVisionEnabled, setAiVisionEnabled] = useState(false);
@@ -175,13 +179,19 @@ export function AppProvider({ children }) {
       if (typeof data.user?.preferences?.simpleMode === 'boolean') {
         setSimpleMode(data.user.preferences.simpleMode);
       }
-    } catch {
-      setUser(null);
-      setFamily(null);
+    } catch (err) {
+      if (err?.status === 503 || err?.code === 'QUOTA_EXCEEDED' || err?.code === 'DB_UNAVAILABLE') {
+        toast(err.message || 'Database sementara sibuk. Silakan coba lagi nanti.', 'error');
+        return;
+      }
+      if (err?.status === 401 || !userRef.current) {
+        setUser(null);
+        setFamily(null);
+      }
     } finally {
       setBootLoading(false);
     }
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
     let cancelled = false;

@@ -1242,6 +1242,96 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
+type evalAlertContext struct {
+	members    []domain.Member
+	prefs      map[string]*domain.NotificationPreferences
+	dedupeSets map[string]map[string]bool
+}
+
+func (s *NotificationService) loadEvalAlertContext(ctx context.Context, familyID string) *evalAlertContext {
+	ec := &evalAlertContext{
+		prefs:      make(map[string]*domain.NotificationPreferences),
+		dedupeSets: make(map[string]map[string]bool),
+	}
+	members, err := s.store.ListMembers(ctx, familyID)
+	if err != nil {
+		return ec
+	}
+	ec.members = members
+	for _, m := range members {
+		p, _ := s.GetPreferences(ctx, m.UID)
+		ec.prefs[m.UID] = p
+		set := make(map[string]bool)
+		if existing, err := s.store.ListNotifications(ctx, m.UID, 60); err == nil {
+			for _, ex := range existing {
+				if ex.DedupeKey != "" {
+					set[ex.DedupeKey] = true
+				}
+			}
+		}
+		ec.dedupeSets[m.UID] = set
+	}
+	return ec
+}
+
+func (s *NotificationService) notifyFamilyDedupedCached(ctx context.Context, ec *evalAlertContext, familyID, childID, category, title, body, dedupeKey, actionType string, payload map[string]string, important bool, now time.Time) int {
+	if ec == nil {
+		return s.notifyFamilyDeduped(ctx, familyID, childID, category, title, body, dedupeKey, actionType, payload, important, now)
+	}
+	safeTitle := "AyFa • Si Kecil"
+	safeBody := "Ada pengingat baru untuk keluarga di AyFa."
+	sent := 0
+	for _, m := range ec.members {
+		prefs := ec.prefs[m.UID]
+		if !categoryEnabled(prefs, category) {
+			continue
+		}
+		if dedupeKey != "" && ec.dedupeSets[m.UID][dedupeKey] {
+			continue
+		}
+		n := &domain.InAppNotification{
+			ID:            "ntf-" + uuid.NewString()[:8],
+			UID:           m.UID,
+			FamilyID:      familyID,
+			ChildID:       childID,
+			Category:      category,
+			Title:         title,
+			Body:          body,
+			SafeLockTitle: safeTitle,
+			SafeLockBody:  safeBody,
+			Important:     important,
+			ActionType:    actionType,
+			ActionPayload: payload,
+			Status:        "unread",
+			DedupeKey:     dedupeKey,
+			EventCount:    1,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		}
+		_ = s.store.SaveNotification(ctx, m.UID, n)
+		if dedupeKey != "" {
+			if ec.dedupeSets[m.UID] == nil {
+				ec.dedupeSets[m.UID] = make(map[string]bool)
+			}
+			ec.dedupeSets[m.UID][dedupeKey] = true
+		}
+		if !IsInQuietHours(now, prefs) || important {
+			pushTitle, pushBody := safeTitle, safeBody
+			if !prefs.LockScreenSafeText {
+				pushTitle, pushBody = n.Title, n.Body
+			}
+			s.sendPushToUser(ctx, m.UID, pushTitle, pushBody, map[string]string{
+				"notifId":  n.ID,
+				"familyId": familyID,
+				"childId":  childID,
+				"category": category,
+			})
+		}
+		sent++
+	}
+	return sent
+}
+
 func (s *NotificationService) notifyFamilyDeduped(ctx context.Context, familyID, childID, category, title, body, dedupeKey, actionType string, payload map[string]string, important bool, now time.Time) int {
 	members, err := s.store.ListMembers(ctx, familyID)
 	if err != nil {
@@ -1353,6 +1443,7 @@ func (s *NotificationService) EvaluateFamilyAlerts(ctx context.Context, familyID
 	if err != nil {
 		return 0, err
 	}
+	ec := s.loadEvalAlertContext(ctx, familyID)
 
 	for _, ch := range children {
 		// 1. Due reminders
@@ -1394,7 +1485,7 @@ func (s *NotificationService) EvaluateFamilyAlerts(ctx context.Context, familyID
 				}
 				if label != "" {
 					dk := fmt.Sprintf("imm:%s:%s", im.ID, im.DueDate+"-"+label)
-					totalCreated += s.notifyFamilyDeduped(ctx, familyID, ch.ID, "immunization",
+					totalCreated += s.notifyFamilyDedupedCached(ctx, ec, familyID, ch.ID, "immunization",
 						fmt.Sprintf("Imunisasi %s • %s", label, ch.Name),
 						fmt.Sprintf("%s %s dijadwalkan %s.", im.VaccineName, im.DoseLabel, im.DueDate),
 						dk, "none", nil, label == "Hari Ini", now)
@@ -1411,7 +1502,7 @@ func (s *NotificationService) EvaluateFamilyAlerts(ctx context.Context, familyID
 						label = "Hari Ini"
 					}
 					dk := fmt.Sprintf("visit:%s:%s", v.ID, v.NextVisitDate+"-"+label)
-					totalCreated += s.notifyFamilyDeduped(ctx, familyID, ch.ID, "checkup",
+					totalCreated += s.notifyFamilyDedupedCached(ctx, ec, familyID, ch.ID, "checkup",
 						fmt.Sprintf("Kontrol Kehamilan %s", label),
 						fmt.Sprintf("Jadwal kontrol %s (%s) untuk %s.", v.ProviderName, v.Clinic, ch.Name),
 						dk, "none", nil, label == "Hari Ini", now)
@@ -1426,7 +1517,7 @@ func (s *NotificationService) EvaluateFamilyAlerts(ctx context.Context, familyID
 						label = "Hari Ini"
 					}
 					dk := fmt.Sprintf("followup:%s:%s", hr.ID, hr.FollowUpDate+"-"+label)
-					totalCreated += s.notifyFamilyDeduped(ctx, familyID, ch.ID, "checkup",
+					totalCreated += s.notifyFamilyDedupedCached(ctx, ec, familyID, ch.ID, "checkup",
 						fmt.Sprintf("Kontrol Dokter Anak %s", label),
 						fmt.Sprintf("Kunjungan lanjutan %s (%s).", hr.Title, hr.ProviderName),
 						dk, "none", nil, label == "Hari Ini", now)
@@ -1448,7 +1539,7 @@ func (s *NotificationService) EvaluateFamilyAlerts(ctx context.Context, familyID
 			}
 			if needsMeasure {
 				dk := fmt.Sprintf("growth:%s:%s", ch.ID, monthKey)
-				totalCreated += s.notifyFamilyDeduped(ctx, familyID, ch.ID, "growth",
+				totalCreated += s.notifyFamilyDedupedCached(ctx, ec, familyID, ch.ID, "growth",
 					fmt.Sprintf("Waktunya Timbang & Ukur • %s", ch.Name),
 					"Catat berat, tinggi, dan lingkar kepala bulan ini agar kurva WHO tetap terpantau.",
 					dk, "none", nil, false, now)
@@ -1471,7 +1562,7 @@ func (s *NotificationService) EvaluateFamilyAlerts(ctx context.Context, familyID
 						statusMsg = fmt.Sprintf("Stok ASIP %d ml (%s) telah melewati batas simpan resmi CDC/IDAI. Periksa sebelum digunakan.", b.RemainingMl, b.Storage)
 					}
 					dk := fmt.Sprintf("asip:%s:%s", b.ID, today)
-					totalCreated += s.notifyFamilyDeduped(ctx, familyID, ch.ID, "asip_expiry",
+					totalCreated += s.notifyFamilyDedupedCached(ctx, ec, familyID, ch.ID, "asip_expiry",
 						fmt.Sprintf("Batas Simpan ASIP • %s", ch.Name),
 						statusMsg, dk, "none", nil, remHrs <= 0, now)
 				}
@@ -1482,7 +1573,7 @@ func (s *NotificationService) EvaluateFamilyAlerts(ctx context.Context, familyID
 		for _, sup := range ch.Supplies {
 			if sup.Quantity <= sup.LowThreshold {
 				dk := fmt.Sprintf("supply:%s:%s:%s", ch.ID, sup.ID, today)
-				totalCreated += s.notifyFamilyDeduped(ctx, familyID, ch.ID, "supply_low",
+				totalCreated += s.notifyFamilyDedupedCached(ctx, ec, familyID, ch.ID, "supply_low",
 					fmt.Sprintf("Stok Menipis: %s", sup.Name),
 					fmt.Sprintf("Sisa %d %s untuk %s. Tambahkan ke daftar belanja?", sup.Quantity, sup.Unit, ch.Name),
 					dk, "add_to_shopping", map[string]string{
@@ -1498,7 +1589,7 @@ func (s *NotificationService) EvaluateFamilyAlerts(ctx context.Context, familyID
 				months := (localNow.Year()-bt.Year())*12 + int(localNow.Month()-bt.Month())
 				if months > 0 && localNow.Day() == bt.Day() {
 					dk := fmt.Sprintf("monthly_age:%s:%d", ch.ID, months)
-					totalCreated += s.notifyFamilyDeduped(ctx, familyID, ch.ID, "monthly_age",
+					totalCreated += s.notifyFamilyDedupedCached(ctx, ec, familyID, ch.ID, "monthly_age",
 						fmt.Sprintf("Selamat %d Bulan, %s!", months, ch.Name),
 						"Yuk abadikan momen tumbuh kembang hari ini di album Si Kecil.",
 						dk, "none", nil, false, now)
@@ -1517,7 +1608,7 @@ func (s *NotificationService) EvaluateFamilyAlerts(ctx context.Context, familyID
 				}
 				if countToday > 0 {
 					dk := fmt.Sprintf("daily_summary:%s:%s", ch.ID, today)
-					totalCreated += s.notifyFamilyDeduped(ctx, familyID, ch.ID, "daily_summary",
+					totalCreated += s.notifyFamilyDedupedCached(ctx, ec, familyID, ch.ID, "daily_summary",
 						fmt.Sprintf("Ringkasan Harian • %s", ch.Name),
 						fmt.Sprintf("Hari ini tercatat %d aktivitas Si Kecil. Lihat ringkasan di tab Harian.", countToday),
 						dk, "none", nil, false, now)
@@ -1548,7 +1639,7 @@ func (s *NotificationService) EvaluateFamilyAlerts(ctx context.Context, familyID
 					}
 					return "80"
 				}())
-				totalCreated += s.notifyFamilyDeduped(ctx, familyID, "", "child_budget",
+				totalCreated += s.notifyFamilyDedupedCached(ctx, ec, familyID, "", "child_budget",
 					fmt.Sprintf("Budget %s %d%% Terpakai", b.Category, pct),
 					fmt.Sprintf("Pengeluaran bulan %s sudah mencapai %d%% dari batas Rp %d.", monthKey, pct, b.LimitAmount),
 					dk, "none", nil, pct >= 100, now)

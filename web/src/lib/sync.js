@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { collection, onSnapshot } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './firebase';
 import { getApiBase } from './api';
 
@@ -50,21 +50,39 @@ export function useFamilyRealtimeSync({ familyId, authToken, currentUid, onPartn
       queryClient.invalidateQueries({ queryKey: ['trash', familyId] });
     };
 
-    // Firebase read-only Firestore listener
+    // Firebase minimal 1-doc listeners (keeps Firestore Spark free-tier reads low)
     if (mode === 'firebase' && isFirebaseConfigured && db) {
-      const subs = ['transactions', 'wallets', 'bills', 'goals', 'tasks', 'approvals', 'children'];
-      const unsubs = subs.map((colName) =>
+      const unsubs = [];
+
+      let txReady = false;
+      unsubs.push(
         onSnapshot(
-          collection(db, 'families', familyId, colName),
-          () => invalidateAll(),
+          query(collection(db, 'families', familyId, 'transactions'), orderBy('createdAt', 'desc'), limit(1)),
+          () => {
+            if (!txReady) {
+              txReady = true;
+              return;
+            }
+            queryClient.invalidateQueries({ queryKey: ['transactions', familyId] });
+            queryClient.invalidateQueries({ queryKey: ['transactionsPage', familyId] });
+            queryClient.invalidateQueries({ queryKey: ['wallets', familyId] });
+            queryClient.invalidateQueries({ queryKey: ['dashboard', familyId] });
+            queryClient.invalidateQueries({ queryKey: ['reports', familyId] });
+          },
           () => {}
         )
       );
+
       if (currentUid) {
+        let notifReady = false;
         unsubs.push(
           onSnapshot(
-            collection(db, 'users', currentUid, 'private', 'inbox', 'items'),
+            query(collection(db, 'users', currentUid, 'private', 'inbox', 'items'), orderBy('updatedAt', 'desc'), limit(1)),
             () => {
+              if (!notifReady) {
+                notifReady = true;
+                return;
+              }
               queryClient.invalidateQueries({ queryKey: ['notifications'] });
               queryClient.invalidateQueries({ queryKey: ['childReminders', familyId] });
             },
@@ -72,6 +90,23 @@ export function useFamilyRealtimeSync({ familyId, authToken, currentUid, onPartn
           )
         );
       }
+
+      let famReady = false;
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'families', familyId),
+          () => {
+            if (!famReady) {
+              famReady = true;
+              return;
+            }
+            queryClient.invalidateQueries({ queryKey: ['members', familyId] });
+            onSettingsEvent?.();
+          },
+          () => {}
+        )
+      );
+
       return () => unsubs.forEach((fn) => fn());
     }
 

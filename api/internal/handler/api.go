@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"ayfa-api/internal/crypto"
 	"ayfa-api/internal/domain"
@@ -218,7 +221,16 @@ func (h *APIHandler) Me(c *gin.Context) {
 	u := middleware.CurrentUser(c)
 	var fam *domain.Family
 	if u.FamilyID != "" {
-		fam, _ = h.store.GetFamily(c.Request.Context(), u.FamilyID)
+		var err error
+		fam, err = h.store.GetFamily(c.Request.Context(), u.FamilyID)
+		if err != nil && !errors.Is(err, repository.ErrNotFound) {
+			if status.Code(err) == codes.ResourceExhausted || strings.Contains(strings.ToLower(err.Error()), "quota exceeded") {
+				Fail(c, http.StatusServiceUnavailable, "QUOTA_EXCEEDED", "Kuota harian database Firebase sementara habis (reset otomatis pukul 15.00 WIB). Data Anda tetap aman, silakan coba lagi nanti.")
+				return
+			}
+			Fail(c, http.StatusServiceUnavailable, "DB_UNAVAILABLE", "Gagal memuat data ruang keluarga sementara. Silakan coba lagi beberapa saat.")
+			return
+		}
 	}
 	OK(c, gin.H{
 		"user":   u,

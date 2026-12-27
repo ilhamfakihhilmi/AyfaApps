@@ -37,6 +37,7 @@ export function AppShell() {
   const {
     user,
     family,
+    mode,
     vapidPublicKey,
     theme,
     toggleTheme,
@@ -108,43 +109,14 @@ export function AppShell() {
     queryKey: ['notifications'],
     queryFn: () => api.get('/notifications?limit=40'),
     enabled: Boolean(user && family?.id),
-    refetchInterval: 30000,
+    staleTime: 60 * 1000,
+    refetchInterval: mode === 'firebase' ? false : 60000,
   });
   const allNotifs = Array.isArray(notifData?.items) ? notifData.items : [];
   const unreadNotifCount = notifData?.unreadCount ?? allNotifs.filter((n) => n.status === 'unread').length;
   const pendingTxNotifs = allNotifs.filter(
     (n) => n.actionType === 'tx_confirm' && n.status === 'unread'
   );
-
-  // Periodically evaluate due Si Kecil reminders & smart alerts globally (every 25s while visible)
-  useEffect(() => {
-    if (!user || !family?.id || !isOnline) return undefined;
-    let cancelled = false;
-    const runEvaluate = () => {
-      if (cancelled || document.visibilityState !== 'visible') return;
-      api
-        .post(`/families/${family.id}/notifications/evaluate`, {})
-        .then((res) => {
-          if (cancelled) return;
-          if (res?.created > 0) {
-            queryClient.invalidateQueries({ queryKey: ['notifications'] });
-            queryClient.invalidateQueries({ queryKey: ['childReminders', family.id] });
-          }
-        })
-        .catch(() => {});
-    };
-    runEvaluate();
-    const intervalId = setInterval(runEvaluate, 25000);
-    const onVis = () => {
-      if (document.visibilityState === 'visible') runEvaluate();
-    };
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      cancelled = true;
-      clearInterval(intervalId);
-      document.removeEventListener('visibilitychange', onVis);
-    };
-  }, [user, family?.id, isOnline, queryClient]);
 
   // Auto-open confirmation sheet when user clicks a notification (?txNotif=...)
   useEffect(() => {

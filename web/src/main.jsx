@@ -20,8 +20,9 @@ import './index.css';
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 1000 * 30,
-      retry: 1,
+      staleTime: 1000 * 60,
+      retry: (failureCount, err) =>
+        failureCount < 1 && ![400, 401, 403, 404, 429, 503].includes(err?.status),
       refetchOnWindowFocus: false,
     },
   },

@@ -77,6 +77,8 @@ export function ClearTransactionsCard() {
         dryRun: true,
       }),
     enabled: Boolean(familyId && hasValidValue),
+    staleTime: 60 * 1000,
+    retry: false,
   });
 
   const matchedCount = preview?.matchedCount || 0;

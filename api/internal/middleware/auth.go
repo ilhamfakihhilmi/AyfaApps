@@ -1,16 +1,31 @@
 package middleware
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"firebase.google.com/go/v4/auth"
 	"github.com/gin-gonic/gin"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"ayfa-api/internal/domain"
 	"ayfa-api/internal/repository"
 )
+
+const quotaExceededMsg = "Kuota harian database Firebase sementara habis (reset otomatis pukul 15.00 WIB). Data Anda tetap aman, silakan coba lagi nanti."
+
+func isQuotaError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if status.Code(err) == codes.ResourceExhausted {
+		return true
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "quota exceeded")
+}
 
 const CtxUserKey = "ayfa_user"
 
@@ -66,6 +81,20 @@ func Auth(appMode string, fbAuth *auth.Client, store repository.Store) gin.Handl
 		}
 		user, err := store.GetUser(c.Request.Context(), verified.UID)
 		if err != nil {
+			if !errors.Is(err, repository.ErrNotFound) {
+				if isQuotaError(err) {
+					c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
+						"data":  nil,
+						"error": gin.H{"code": "QUOTA_EXCEEDED", "message": quotaExceededMsg},
+					})
+					return
+				}
+				c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
+					"data":  nil,
+					"error": gin.H{"code": "DB_UNAVAILABLE", "message": "Gagal memuat profil akun sementara. Silakan coba lagi beberapa saat."},
+				})
+				return
+			}
 			email, _ := verified.Claims["email"].(string)
 			name, _ := verified.Claims["name"].(string)
 			if name == "" {
@@ -120,7 +149,21 @@ func FamilyMember(store repository.Store) gin.HandlerFunc {
 			return
 		}
 		ok, err := store.IsFamilyMember(c.Request.Context(), familyID, user.UID)
-		if err != nil || !ok {
+		if err != nil {
+			if isQuotaError(err) {
+				c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
+					"data":  nil,
+					"error": gin.H{"code": "QUOTA_EXCEEDED", "message": quotaExceededMsg},
+				})
+				return
+			}
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
+				"data":  nil,
+				"error": gin.H{"code": "DB_UNAVAILABLE", "message": "Gagal memverifikasi akses ruang keluarga sementara. Silakan coba lagi."},
+			})
+			return
+		}
+		if !ok {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
 				"data":  nil,
 				"error": gin.H{"code": "FORBIDDEN", "message": "Anda bukan anggota ruang keluarga ini"},
