@@ -33,11 +33,13 @@ export function MaintenancePage() {
   const [params, setParams] = useSearchParams();
   const initial = TABS.some((t) => t.id === params.get('tab')) ? params.get('tab') : 'kendaraan';
   const [active, setActive] = useState(initial);
-  const { familyId, toast, confirm } = useApp();
+  const { familyId, toast, confirm, isOnline } = useApp();
   const queryClient = useQueryClient();
 
   const [sheet, setSheet] = useState(null);
   const [sheetAutoVoice, setSheetAutoVoice] = useState(false);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const [voiceMeta, setVoiceMeta] = useState(null);
   const [vehForm, setVehForm] = useState({ name: '', plateNumber: '', kind: 'mobil', odometerKm: 0, nextServiceKm: 0, nextServiceDate: '', taxDueDate: '', stnkDueDate: '' });
   const [logForm, setLogForm] = useState({ vehicleId: '', serviceDate: todayKey(), odometerKm: 0, description: '', costAmount: 0, workshop: '' });
   const [homeForm, setHomeForm] = useState({ name: '', category: 'elektronik', purchaseDate: '', warrantyUntil: '', nextMaintenanceDate: '', estimatedCost: 0, note: '' });
@@ -45,12 +47,15 @@ export function MaintenancePage() {
   const [kmVal, setKmVal] = useState(0);
 
   const openSheet = (name, voice = false) => {
+    setVoiceMeta(null);
     setSheetAutoVoice(voice);
     setSheet(name);
   };
 
   const closeSheet = () => {
     setSheetAutoVoice(false);
+    setVoiceBusy(false);
+    setVoiceMeta(null);
     setSheet(null);
   };
 
@@ -143,13 +148,74 @@ export function MaintenancePage() {
     queryClient.invalidateQueries({ queryKey: [qKey, familyId] });
   };
 
-  const applyMaintVoice = (kind, transcript) => {
-    const parsed = parseVoiceMaintenance(kind, transcript, vehicles);
-    if (kind === 'kendaraan') setVehForm((f) => ({ ...f, ...parsed }));
-    else if (kind === 'servis') setLogForm((f) => ({ ...f, ...parsed }));
-    else if (kind === 'rumah') setHomeForm((f) => ({ ...f, ...parsed }));
-    else if (kind === 'km' && parsed.odometerKm > 0) setKmVal(parsed.odometerKm);
-    toast('Form terisi dari suara! Periksa lalu simpan.', 'success');
+  const applyMaintVoice = async (kind, transcript) => {
+    const contextMap = {
+      kendaraan: 'maintenance_kendaraan',
+      servis: 'maintenance_servis',
+      rumah: 'maintenance_rumah',
+      km: 'maintenance_km',
+    };
+    setVoiceBusy(true);
+    try {
+      let res = null;
+      if (isOnline && familyId) {
+        try {
+          res = await api.post(`/families/${familyId}/ai/voice-parse`, {
+            transcript,
+            context: contextMap[kind] || 'maintenance_servis',
+            clientDate: todayKey(),
+          });
+        } catch {
+          // Fallback ke parser lokal
+        }
+      }
+      if (res?.extractionSource) {
+        setVoiceMeta({
+          extractionSource: res.extractionSource,
+          extractionModel: res.extractionModel,
+          reasoning: res.reasoning,
+        });
+        if (kind === 'kendaraan' && res.maintenanceVehicle) {
+          setVehForm((f) => ({ ...f, ...res.maintenanceVehicle }));
+        } else if (kind === 'servis' && res.maintenanceService) {
+          setLogForm((f) => ({
+            ...f,
+            vehicleId: res.maintenanceService.vehicleId || f.vehicleId,
+            serviceDate: res.maintenanceService.serviceDate || f.serviceDate,
+            odometerKm: res.maintenanceService.odometerKm || f.odometerKm,
+            description: res.maintenanceService.description || f.description,
+            costAmount: res.maintenanceService.costAmount || 0,
+            workshop: res.maintenanceService.workshop || f.workshop,
+          }));
+        } else if (kind === 'rumah' && res.maintenanceHome) {
+          setHomeForm((f) => ({ ...f, ...res.maintenanceHome }));
+        } else if (kind === 'km' && res.maintenanceKm?.odometerKm > 0) {
+          setKmVal(res.maintenanceKm.odometerKm);
+        } else {
+          const parsed = parseVoiceMaintenance(kind, transcript, vehicles);
+          if (kind === 'kendaraan') setVehForm((f) => ({ ...f, ...parsed }));
+          else if (kind === 'servis') setLogForm((f) => ({ ...f, ...parsed }));
+          else if (kind === 'rumah') setHomeForm((f) => ({ ...f, ...parsed }));
+          else if (kind === 'km' && parsed.odometerKm > 0) setKmVal(parsed.odometerKm);
+        }
+        toast(
+          res.extractionSource === 'gemini'
+            ? 'Form terisi dari Gemini Pro! Periksa lalu simpan.'
+            : 'Form terisi dari suara (lokal)! Periksa lalu simpan.',
+          'success'
+        );
+      } else {
+        const parsed = parseVoiceMaintenance(kind, transcript, vehicles);
+        setVoiceMeta({ extractionSource: 'local', extractionModel: 'local-rules', reasoning: 'Diisi dengan parser lokal.' });
+        if (kind === 'kendaraan') setVehForm((f) => ({ ...f, ...parsed }));
+        else if (kind === 'servis') setLogForm((f) => ({ ...f, ...parsed }));
+        else if (kind === 'rumah') setHomeForm((f) => ({ ...f, ...parsed }));
+        else if (kind === 'km' && parsed.odometerKm > 0) setKmVal(parsed.odometerKm);
+        toast('Form terisi dari suara! Periksa lalu simpan.', 'success');
+      }
+    } finally {
+      setVoiceBusy(false);
+    }
   };
 
   const totalServiceCost = logs.reduce((a, b) => a + (b.costAmount || 0), 0);
@@ -332,6 +398,8 @@ export function MaintenancePage() {
         <VoiceCaptureBar
           open={sheet === 'kendaraan'}
           autoStart={sheetAutoVoice}
+          busy={voiceBusy}
+          aiMeta={voiceMeta}
           exampleHint='Contoh: "motor Vario B 1234 XYZ odometer 15000 km"'
           onTranscript={(txt) => applyMaintVoice('kendaraan', txt)}
         />
@@ -353,10 +421,12 @@ export function MaintenancePage() {
         </form>
       </BottomSheet>
 
-      <BottomSheet open={Boolean(kmEdit)} onClose={() => setKmEdit(null)} title={`Update KM ${kmEdit?.name || ''}`}>
+      <BottomSheet open={Boolean(kmEdit)} onClose={() => { setKmEdit(null); setVoiceMeta(null); setVoiceBusy(false); }} title={`Update KM ${kmEdit?.name || ''}`}>
         <VoiceCaptureBar
           open={Boolean(kmEdit)}
           autoStart={false}
+          busy={voiceBusy}
+          aiMeta={voiceMeta}
           exampleHint='Contoh: "29500 kilometer" atau "dua puluh sembilan ribu km"'
           onTranscript={(txt) => applyMaintVoice('km', txt)}
         />
@@ -370,6 +440,8 @@ export function MaintenancePage() {
         <VoiceCaptureBar
           open={sheet === 'servis'}
           autoStart={sheetAutoVoice}
+          busy={voiceBusy}
+          aiMeta={voiceMeta}
           exampleHint='Contoh: "servis HR-V ganti oli di bengkel Honda 850rb km 30000"'
           onTranscript={(txt) => applyMaintVoice('servis', txt)}
         />
@@ -390,6 +462,8 @@ export function MaintenancePage() {
         <VoiceCaptureBar
           open={sheet === 'rumah'}
           autoStart={sheetAutoVoice}
+          busy={voiceBusy}
+          aiMeta={voiceMeta}
           exampleHint='Contoh: "cuci AC kamar minggu depan estimasi 150rb"'
           onTranscript={(txt) => applyMaintVoice('rumah', txt)}
         />

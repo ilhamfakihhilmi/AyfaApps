@@ -24,6 +24,8 @@ type WARecapLLMFunc func(ctx context.Context, rawText string, rules map[string]s
 
 type ReceiptLLMFunc func(ctx context.Context, in ReceiptInput, wallets []domain.Wallet, rules map[string]string) (*DraftTransaction, error)
 
+type VoiceLLMFunc func(ctx context.Context, in VoiceParseInput, famCtx VoiceFamilyContext) (*VoiceRawOutput, string, error)
+
 type ToolsService struct {
 	store        repository.Store
 	finance      *FinanceService
@@ -31,6 +33,7 @@ type ToolsService struct {
 	geminiModel  string
 	waRecapLLM   WARecapLLMFunc
 	receiptLLM   ReceiptLLMFunc
+	voiceLLM     VoiceLLMFunc
 }
 
 func NewToolsService(store repository.Store, finance *FinanceService, geminiAPIKey string) *ToolsService {
@@ -61,6 +64,10 @@ func (s *ToolsService) SetWARecapLLM(fn WARecapLLMFunc) {
 
 func (s *ToolsService) SetReceiptLLM(fn ReceiptLLMFunc) {
 	s.receiptLLM = fn
+}
+
+func (s *ToolsService) SetVoiceLLM(fn VoiceLLMFunc) {
+	s.voiceLLM = fn
 }
 
 func (s *ToolsService) HasVisionAI() bool {
@@ -344,6 +351,25 @@ func (s *ToolsService) AIChat(ctx context.Context, familyID, message string) (*A
 				formatRupiahSimple(dash.UnpaidBills),
 			)
 			return &AIChatResponse{Reply: reply, RequiresConfirmation: false}, nil
+		}
+	}
+
+	// Upgrade transaction drafting to Gemini 2.5 Pro when available
+	if s.voiceLLM != nil || s.geminiAPIKey != "" {
+		if vr, err := s.ParseVoice(ctx, familyID, VoiceParseInput{
+			Transcript: msg,
+			Context:    "transaction",
+		}); err == nil && vr != nil && vr.ExtractionSource == "gemini" && vr.Transaction != nil && vr.Transaction.Amount > 0 {
+			tx := vr.Transaction
+			modelNote := ""
+			if vr.ExtractionModel != "" {
+				modelNote = fmt.Sprintf(" (%s)", vr.ExtractionModel)
+			}
+			return &AIChatResponse{
+				Reply:                fmt.Sprintf("Saya menyiapkan draf %s sebesar %s (%s)%s. Periksa dulu lalu tekan Konfirmasi & Simpan ya — saya tidak pernah menyimpan otomatis.", tx.Type, formatRupiahSimple(tx.Amount), tx.Category, modelNote),
+				DraftTransaction:     tx,
+				RequiresConfirmation: true,
+			}, nil
 		}
 	}
 

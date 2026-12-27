@@ -167,6 +167,7 @@ func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth
 	famGrp.POST("/splits/:id/settle", h.SettleSplit)
 
 	famGrp.POST("/ai/chat", h.AIChat)
+	famGrp.POST("/ai/voice-parse", h.ParseVoice)
 	famGrp.POST("/ai/wa-recap/parse", h.ParseWARecap)
 	famGrp.POST("/ai/wa-recap/confirm", h.ConfirmWARecap)
 	famGrp.POST("/ai/tx-capture/test", h.SimulateTxCapture)

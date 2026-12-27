@@ -1,9 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Mic, MicOff, RotateCcw } from 'lucide-react';
+import { CheckCircle2, Loader2, Mic, MicOff, RotateCcw, Sparkles } from 'lucide-react';
 import { createSpeechSession, isSpeechRecognitionSupported } from '../lib/voiceTx';
 import { Button } from './UI';
 
-export function VoiceCaptureBar({ open, autoStart = false, exampleHint = '', onTranscript }) {
+function voiceBadgeLabel(aiMeta) {
+  if (!aiMeta) return '';
+  if (aiMeta.extractionSource === 'gemini') {
+    if (String(aiMeta.extractionModel || '').includes('flash')) return 'Gemini Flash';
+    return 'Gemini 2.5 Pro';
+  }
+  return 'Parser Lokal';
+}
+
+export function VoiceCaptureBar({ open, autoStart = false, exampleHint = '', busy = false, aiMeta = null, onTranscript }) {
   const speechSupported = isSpeechRecognitionSupported();
   const speechRef = useRef(null);
   const startedRef = useRef(false);
@@ -124,21 +133,47 @@ export function VoiceCaptureBar({ open, autoStart = false, exampleHint = '', onT
             {liveText ? `"${liveText}"` : exampleHint}
           </p>
         </div>
+      ) : busy ? (
+        <div className="flex items-center gap-2 text-xs font-semibold text-teal-deep dark:text-teal-200 py-0.5">
+          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+          <span>Gemini 2.5 Pro sedang menganalisis suara...</span>
+        </div>
       ) : appliedText ? (
-        <div className="flex items-start justify-between gap-2">
-          <p className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-200 flex items-start gap-1.5 leading-snug">
-            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>
-              Suara terbaca: <strong>&ldquo;{appliedText}&rdquo;</strong> — periksa lalu simpan.
-            </span>
-          </p>
-          <button
-            type="button"
-            onClick={startListening}
-            className="shrink-0 text-[11px] font-bold px-2 py-1 rounded-lg bg-white dark:bg-dark-card border border-emerald-200 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 flex items-center gap-1"
-          >
-            <RotateCcw className="w-3 h-3" /> Ulangi
-          </button>
+        <div className="space-y-1.5">
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-200 flex items-start gap-1.5 leading-snug">
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                Suara terbaca: <strong>&ldquo;{appliedText}&rdquo;</strong> — periksa lalu simpan.
+              </span>
+            </p>
+            <button
+              type="button"
+              onClick={startListening}
+              className="shrink-0 text-[11px] font-bold px-2 py-1 rounded-lg bg-white dark:bg-dark-card border border-emerald-200 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 flex items-center gap-1"
+            >
+              <RotateCcw className="w-3 h-3" /> Ulangi
+            </button>
+          </div>
+          {aiMeta && (
+            <div className="flex flex-wrap items-center gap-1.5 pl-5">
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                  aiMeta.extractionSource === 'gemini'
+                    ? 'bg-teal-deep text-white'
+                    : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <Sparkles className="w-2.5 h-2.5" />
+                {voiceBadgeLabel(aiMeta)}
+              </span>
+              {aiMeta.reasoning && (
+                <span className="text-[10px] text-emerald-900/80 dark:text-emerald-200/80 leading-tight">
+                  {aiMeta.reasoning}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       ) : (
         <div className="flex items-center justify-between gap-2">

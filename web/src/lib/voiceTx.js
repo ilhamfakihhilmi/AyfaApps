@@ -690,3 +690,118 @@ export function parseVoiceMaintenance(kind, text, vehicles = []) {
     note: msg,
   };
 }
+
+export function parseVoiceAutoLocal(text, wallets = [], vehicles = [], defaultAssignee = '') {
+  const msg = String(text || '').trim();
+  const lower = msg.toLowerCase();
+
+  const metaBase = {
+    transcript: msg,
+    confidence: 'medium',
+    extractionSource: 'local',
+    extractionModel: 'local-rules',
+    reasoning: 'Dianalisis otomatis dengan parser lokal (mode offline/cadangan).',
+    requiresConfirmation: true,
+  };
+
+  if (
+    lower.includes('servis') ||
+    lower.includes('service') ||
+    lower.includes('ganti oli') ||
+    lower.includes('bengkel') ||
+    lower.includes('tune up')
+  ) {
+    const sl = parseVoiceMaintenance('servis', msg, vehicles);
+    const txDraft = sl.costAmount > 0 ? parseVoiceTransactionLocal(msg, wallets) : null;
+    const matchedVeh = vehicles.find((v) => v.id === sl.vehicleId);
+    return {
+      ...metaBase,
+      intent: 'maintenance_servis',
+      group: 'maintenance',
+      maintenanceService: {
+        ...sl,
+        vehicleName: matchedVeh?.name || '',
+        walletId: txDraft?.walletId || wallets[0]?.id || '',
+      },
+      transaction: txDraft
+        ? {
+            ...txDraft,
+            type: 'expense',
+            category: 'Transportasi',
+            amount: sl.costAmount,
+            date: sl.serviceDate,
+            note: matchedVeh ? `Servis ${matchedVeh.name}: ${sl.description}` : sl.description,
+          }
+        : undefined,
+    };
+  }
+
+  if (
+    lower.includes('cuci ac') ||
+    lower.includes('servis ac') ||
+    lower.includes('filter air') ||
+    lower.includes('garansi') ||
+    lower.includes('perawatan rumah') ||
+    lower.includes('kulkas') ||
+    lower.includes('mesin cuci')
+  ) {
+    return {
+      ...metaBase,
+      intent: 'maintenance_rumah',
+      group: 'maintenance',
+      maintenanceHome: parseVoiceMaintenance('rumah', msg, vehicles),
+    };
+  }
+
+  if (
+    lower.includes('daftar belanja') ||
+    lower.includes('list belanja') ||
+    lower.includes('tambah belanja') ||
+    lower.includes('belanjaan')
+  ) {
+    return {
+      ...metaBase,
+      intent: 'calendar_belanja',
+      group: 'calendar',
+      calendarBelanja: parseVoiceCalendar('belanja', msg, defaultAssignee),
+    };
+  }
+
+  if (
+    lower.includes('jangan lupa') ||
+    lower.includes('to-do') ||
+    lower.includes('todo') ||
+    lower.includes('tugas')
+  ) {
+    return {
+      ...metaBase,
+      intent: 'calendar_todo',
+      group: 'calendar',
+      calendarTodo: parseVoiceCalendar('todo', msg, defaultAssignee),
+    };
+  }
+
+  if (
+    lower.includes('ingatkan') ||
+    lower.includes('jadwal') ||
+    lower.includes('agenda') ||
+    lower.includes('janji') ||
+    lower.includes('imunisasi') ||
+    lower.includes('kontrol dokter') ||
+    /\b(?:jam|pukul)\s*\d{1,2}\b/.test(lower)
+  ) {
+    return {
+      ...metaBase,
+      intent: 'calendar_agenda',
+      group: 'calendar',
+      calendarAgenda: parseVoiceCalendar('agenda', msg, defaultAssignee),
+    };
+  }
+
+  return {
+    ...metaBase,
+    intent: 'transaction',
+    group: 'transaction',
+    transaction: parseVoiceTransactionLocal(msg, wallets),
+  };
+}

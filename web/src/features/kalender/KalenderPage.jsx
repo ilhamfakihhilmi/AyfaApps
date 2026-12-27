@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../app/AppContext';
 import { api } from '../../lib/api';
-import { formatDate, formatRupiah } from '../../lib/format';
+import { formatDate, formatRupiah, todayKey } from '../../lib/format';
 import { parseVoiceCalendar } from '../../lib/voiceTx';
 import { Badge, Button, Card, EmptyState, ErrorState, Skeleton } from '../../components/UI';
 import { BottomSheet } from '../../components/BottomSheet';
@@ -34,33 +34,93 @@ export function KalenderPage() {
   const [params, setParams] = useSearchParams();
   const initial = TABS.some((t) => t.id === params.get('tab')) ? params.get('tab') : 'agenda';
   const [active, setActive] = useState(initial);
-  const { familyId, user, toast, confirm } = useApp();
+  const { familyId, user, toast, confirm, isOnline } = useApp();
   const queryClient = useQueryClient();
 
   const [sheet, setSheet] = useState(null); // 'agenda' | 'todo' | 'belanja' | 'link'
   const [sheetAutoVoice, setSheetAutoVoice] = useState(false);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const [voiceMeta, setVoiceMeta] = useState(null);
   const [evForm, setEvForm] = useState({ title: '', startAt: '', endAt: '', location: '', description: '', budgetAmount: 0, spentAmount: 0 });
   const [taskForm, setTaskForm] = useState({ title: '', dueDate: '', assigneeName: user?.displayName || 'Fakih', priority: 'sedang' });
   const [shopForm, setShopForm] = useState({ name: '', quantity: '1', estimatedPrice: 0, category: 'Dapur' });
   const [linkForm, setLinkForm] = useState({ title: '', url: '', category: 'Dokumen', note: '' });
 
   const openSheet = (name, voice = false) => {
+    setVoiceMeta(null);
     setSheetAutoVoice(voice);
     setSheet(name);
   };
 
   const closeSheet = () => {
     setSheetAutoVoice(false);
+    setVoiceBusy(false);
+    setVoiceMeta(null);
     setSheet(null);
   };
 
-  const applyCalendarVoice = (kind, transcript) => {
-    const parsed = parseVoiceCalendar(kind, transcript, user?.displayName || 'Fakih');
-    if (kind === 'agenda') setEvForm((f) => ({ ...f, ...parsed }));
-    else if (kind === 'todo') setTaskForm((f) => ({ ...f, ...parsed }));
-    else if (kind === 'belanja') setShopForm((f) => ({ ...f, ...parsed }));
-    else if (kind === 'link') setLinkForm((f) => ({ ...f, ...parsed }));
-    toast('Form terisi dari suara! Periksa lalu simpan.', 'success');
+  const applyCalendarVoice = async (kind, transcript) => {
+    const contextMap = {
+      agenda: 'calendar_agenda',
+      todo: 'calendar_todo',
+      belanja: 'calendar_belanja',
+      link: 'calendar_link',
+    };
+    const defaultAssignee = user?.displayName || 'Fakih';
+    setVoiceBusy(true);
+    try {
+      let res = null;
+      if (isOnline && familyId) {
+        try {
+          res = await api.post(`/families/${familyId}/ai/voice-parse`, {
+            transcript,
+            context: contextMap[kind] || 'calendar_agenda',
+            defaultAssignee,
+            clientDate: todayKey(),
+          });
+        } catch {
+          // Fallback ke parser lokal
+        }
+      }
+      if (res?.extractionSource) {
+        setVoiceMeta({
+          extractionSource: res.extractionSource,
+          extractionModel: res.extractionModel,
+          reasoning: res.reasoning,
+        });
+        if (kind === 'agenda' && res.calendarAgenda) {
+          setEvForm((f) => ({ ...f, ...res.calendarAgenda }));
+        } else if (kind === 'todo' && res.calendarTodo) {
+          setTaskForm((f) => ({ ...f, ...res.calendarTodo }));
+        } else if (kind === 'belanja' && res.calendarBelanja) {
+          setShopForm((f) => ({ ...f, ...res.calendarBelanja }));
+        } else if (kind === 'link' && res.calendarLink) {
+          setLinkForm((f) => ({ ...f, ...res.calendarLink }));
+        } else {
+          const parsed = parseVoiceCalendar(kind, transcript, defaultAssignee);
+          if (kind === 'agenda') setEvForm((f) => ({ ...f, ...parsed }));
+          else if (kind === 'todo') setTaskForm((f) => ({ ...f, ...parsed }));
+          else if (kind === 'belanja') setShopForm((f) => ({ ...f, ...parsed }));
+          else if (kind === 'link') setLinkForm((f) => ({ ...f, ...parsed }));
+        }
+        toast(
+          res.extractionSource === 'gemini'
+            ? 'Form terisi dari Gemini Pro! Periksa lalu simpan.'
+            : 'Form terisi dari suara (lokal)! Periksa lalu simpan.',
+          'success'
+        );
+      } else {
+        const parsed = parseVoiceCalendar(kind, transcript, defaultAssignee);
+        setVoiceMeta({ extractionSource: 'local', extractionModel: 'local-rules', reasoning: 'Diisi dengan parser lokal.' });
+        if (kind === 'agenda') setEvForm((f) => ({ ...f, ...parsed }));
+        else if (kind === 'todo') setTaskForm((f) => ({ ...f, ...parsed }));
+        else if (kind === 'belanja') setShopForm((f) => ({ ...f, ...parsed }));
+        else if (kind === 'link') setLinkForm((f) => ({ ...f, ...parsed }));
+        toast('Form terisi dari suara! Periksa lalu simpan.', 'success');
+      }
+    } finally {
+      setVoiceBusy(false);
+    }
   };
 
   const switchTab = (id) => {
@@ -371,6 +431,8 @@ export function KalenderPage() {
         <VoiceCaptureBar
           open={sheet === 'agenda'}
           autoStart={sheetAutoVoice}
+          busy={voiceBusy}
+          aiMeta={voiceMeta}
           exampleHint='Contoh: "makan malam besok jam 7 malam di Resto Selatan budget 500rb"'
           onTranscript={(txt) => applyCalendarVoice('agenda', txt)}
         />
@@ -392,6 +454,8 @@ export function KalenderPage() {
         <VoiceCaptureBar
           open={sheet === 'todo'}
           autoStart={sheetAutoVoice}
+          busy={voiceBusy}
+          aiMeta={voiceMeta}
           exampleHint='Contoh: "bayar listrik besok untuk Fakih penting"'
           onTranscript={(txt) => applyCalendarVoice('todo', txt)}
         />
@@ -410,6 +474,8 @@ export function KalenderPage() {
         <VoiceCaptureBar
           open={sheet === 'belanja'}
           autoStart={sheetAutoVoice}
+          busy={voiceBusy}
+          aiMeta={voiceMeta}
           exampleHint='Contoh: "beli beras 5 kg 85rb" atau "minyak goreng 2 liter"'
           onTranscript={(txt) => applyCalendarVoice('belanja', txt)}
         />
@@ -428,6 +494,8 @@ export function KalenderPage() {
         <VoiceCaptureBar
           open={sheet === 'link'}
           autoStart={sheetAutoVoice}
+          busy={voiceBusy}
+          aiMeta={voiceMeta}
           exampleHint='Contoh: "Portal BPJS keluarga dokumen"'
           onTranscript={(txt) => applyCalendarVoice('link', txt)}
         />
