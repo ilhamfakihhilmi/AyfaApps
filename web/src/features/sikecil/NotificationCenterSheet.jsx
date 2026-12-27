@@ -7,7 +7,6 @@ import {
   Clock,
   Copy,
   Lock,
-  Send,
   ShoppingCart,
   Smartphone,
   Trash2,
@@ -15,7 +14,7 @@ import {
 import { useApp } from '../../app/AppContext';
 import { api, getApiBase } from '../../lib/api';
 import { requestPushNotificationPermission } from '../../lib/firebase';
-import { getNotificationPermissionState, showDeviceNotification, subscribeToWebPush } from '../../lib/osNotify';
+import { getNotificationPermissionState, subscribeToWebPush } from '../../lib/osNotify';
 import { BottomSheet } from '../../components/BottomSheet';
 import { Badge, Button, Card, EmptyState, Skeleton } from '../../components/UI';
 import { Input } from '../../components/FormFields';
@@ -68,7 +67,7 @@ function getOrCreateDeviceId() {
 }
 
 export function NotificationCenterSheet({ open, onClose, highlightNotifId = '' }) {
-  const { familyId, user, vapidPublicKey, webPushEnabled, toast } = useApp();
+  const { familyId, user, vapidPublicKey, toast } = useApp();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState('inbox'); // 'inbox' | 'settings'
   const [busy, setBusy] = useState(false);
@@ -180,54 +179,6 @@ export function NotificationCenterSheet({ open, onClose, highlightNotifId = '' }
     }
   };
 
-  const handleTestClosedAppPush = async () => {
-    setBusy(true);
-    try {
-      let state = getNotificationPermissionState();
-      if (state === 'default') {
-        await requestPushNotificationPermission();
-        state = getNotificationPermissionState();
-      }
-      setPermState(state);
-      if (state !== 'granted') {
-        toast('Aktifkan izin notifikasi perangkat terlebih dahulu.', 'error');
-        return;
-      }
-      if (!vapidPublicKey) {
-        toast('Web Push server belum dikonfigurasi.', 'error');
-        return;
-      }
-      const subRes = await subscribeToWebPush(vapidPublicKey);
-      if (!subRes.ok) {
-        toast(subRes.reason || 'Gagal menyiapkan langganan push.', 'error');
-        return;
-      }
-      const deviceId = getOrCreateDeviceId();
-      const platform = isIOSDevice() ? 'ios_pwa' : /android/i.test(navigator.userAgent) ? 'android_pwa' : 'web';
-      await api.post('/me/devices', {
-        deviceId,
-        token: `webpush:${deviceId}`,
-        endpoint: subRes.endpoint,
-        p256dh: subRes.p256dh,
-        auth: subRes.auth,
-        platform,
-        userAgent: navigator.userAgent.slice(0, 120),
-      });
-      queryClient.invalidateQueries({ queryKey: ['myDevices'] });
-      toast('Tutup / minimize AyFa sekarang! Push dari server akan masuk dalam 5 detik.', 'success');
-      const res = await api.post('/me/devices/test-push', { delaySeconds: 5 });
-      if (res?.sent > 0) {
-        toast(`Push terkirim ke ${res.sent} perangkat!`, 'success');
-      } else {
-        toast(res?.lastError || 'Belum ada perangkat Web Push terdaftar.', 'error');
-      }
-    } catch (err) {
-      toast(err.message || 'Gagal mengirim tes push latar belakang.', 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleCopyCronUrl = async () => {
     if (!cronSweepUrl) return;
     try {
@@ -235,38 +186,6 @@ export function NotificationCenterSheet({ open, onClose, highlightNotifId = '' }
       toast('URL Cron 1 Menit berhasil disalin!', 'success');
     } catch {
       toast('Gagal menyalin otomatis. Salin manual dari kotak.', 'info');
-    }
-  };
-
-  const handleTestBarNotif = async () => {
-    setBusy(true);
-    try {
-      let state = getNotificationPermissionState();
-      if (state === 'default') {
-        await requestPushNotificationPermission();
-        state = getNotificationPermissionState();
-      }
-      setPermState(state);
-      const res = await showDeviceNotification({
-        id: `test-${Date.now()}`,
-        title: 'AyFa • Tes Notifikasi Si Kecil',
-        body: 'Berhasil! Pengingat jadwal Si Kecil akan tampil di bar HP Anda seperti ini.',
-        tag: 'ayfa-test-bar',
-        openPath: '/si-kecil?openNotif=1',
-        actions: [
-          { action: 'done', title: 'Sudah' },
-          { action: 'snooze', title: 'Tunda 15 menit' },
-        ],
-        important: true,
-        category: 'test',
-      });
-      if (res.ok) {
-        toast('Notifikasi tes dikirim ke bar HP! Silakan tarik bar notifikasi Anda.', 'success');
-      } else {
-        toast(res.reason || 'Notifikasi belum bisa tampil di bar HP.', 'error');
-      }
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -493,22 +412,9 @@ export function NotificationCenterSheet({ open, onClose, highlightNotifId = '' }
                   <p>3. Buka AyFa dari Home Screen, lalu aktifkan notifikasi di sini.</p>
                 </div>
               ) : (
-                <div className="space-y-2">
-                  <Button onClick={handleEnableDevicePush} disabled={busy} className="w-full text-xs">
-                    {permState === 'granted' ? 'Daftarkan Ulang Perangkat (Web Push)' : 'Aktifkan Notifikasi Perangkat'}
-                  </Button>
-                  <Button
-                    variant="coral"
-                    onClick={handleTestClosedAppPush}
-                    disabled={busy || !webPushEnabled}
-                    className="w-full text-xs"
-                  >
-                    <Send className="w-3.5 h-3.5" /> Tes Push App Tertutup (5 Detik)
-                  </Button>
-                  <Button variant="soft" onClick={handleTestBarNotif} disabled={busy} className="w-full text-xs">
-                    <Bell className="w-3.5 h-3.5" /> Tes Notifikasi di Bar HP (Instan)
-                  </Button>
-                </div>
+                <Button onClick={handleEnableDevicePush} disabled={busy} className="w-full text-xs">
+                  {permState === 'granted' ? 'Daftarkan Ulang Perangkat (Web Push)' : 'Aktifkan Notifikasi Perangkat'}
+                </Button>
               )}
 
               {devices.length > 0 && (
