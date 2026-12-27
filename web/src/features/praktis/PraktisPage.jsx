@@ -31,6 +31,7 @@ import { createSpeechSession } from '../../lib/voiceTx';
 import { Badge, Button, Card, EmptyState, Skeleton } from '../../components/UI';
 import { Input, MoneyInput, Select } from '../../components/FormFields';
 import { WARecapPanel } from './WARecapPanel';
+import { AutoCaptureCard } from './AutoCaptureCard';
 
 const TABS = [
   { id: 'ai', label: 'Chat AI' },
@@ -864,6 +865,8 @@ export function PraktisPage() {
               Panduan pasang di iOS: buka di Safari → tombol Bagikan → <strong>Tambah ke Layar Utama</strong> agar notifikasi & mode layar penuh aktif.
             </p>
           </Card>
+
+          <AutoCaptureCard />
 
           <Card className="p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">

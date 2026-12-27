@@ -1,6 +1,8 @@
-import { useEffect } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { NavLink, Outlet, useNavigate, useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Bell,
   CalendarDays,
   ChevronDown,
   Heart,
@@ -15,9 +17,11 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useApp } from './AppContext';
+import { api } from '../lib/api';
 import { AyFaLogo } from '../components/UI';
 import { QuickAddSheet } from '../components/QuickAddSheet';
 import { AccountFamilySheet } from '../components/AccountFamilySheet';
+import { TxConfirmSheet } from '../components/TxConfirmSheet';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Beranda', icon: Home, end: true },
@@ -44,8 +48,74 @@ export function AppShell() {
     accountSheetOpen,
     setAccountSheetOpen,
     pendingInviteCode,
+    toast,
   } = useApp();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [activeTxNotif, setActiveTxNotif] = useState(null);
+  const shownTxNotifIdsRef = useRef(new Set());
+
+  const { data: notifData } = useQuery({
+    queryKey: ['notifications'],
+    queryFn: () => api.get('/notifications?limit=25'),
+    enabled: Boolean(user && family?.id),
+  });
+  const pendingTxNotifs = (Array.isArray(notifData?.items) ? notifData.items : []).filter(
+    (n) => n.actionType === 'tx_confirm' && n.status === 'unread'
+  );
+
+  // Auto-open confirmation sheet when user clicks a notification (?txNotif=...)
+  useEffect(() => {
+    const txNotifId = searchParams.get('txNotif');
+    if (!txNotifId) return;
+    const list = Array.isArray(notifData?.items) ? notifData.items : [];
+    const found = list.find((n) => n.id === txNotifId);
+    if (found) {
+      setActiveTxNotif(found);
+      const next = new URLSearchParams(searchParams);
+      next.delete('txNotif');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, notifData, setSearchParams]);
+
+  // Fire a real OS/browser notification for newly arrived tx_confirm items when permission granted
+  useEffect(() => {
+    if (pendingTxNotifs.length === 0) return;
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    for (const n of pendingTxNotifs) {
+      if (shownTxNotifIdsRef.current.has(n.id)) continue;
+      shownTxNotifIdsRef.current.add(n.id);
+      const title = n.safeLockTitle || 'AyFa • Transaksi Terdeteksi';
+      const body = n.safeLockBody || 'Apakah ingin memasukkan transaksi ini ke rekap AyFa? Ketuk untuk konfirmasi.';
+      const data = { notifId: n.id, openPath: `/?txNotif=${n.id}`, category: 'tx_capture' };
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.ready
+          .then((reg) => reg.showNotification(title, { body, icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', data, tag: n.id }))
+          .catch(() => {});
+      } else {
+        try {
+          const osNotif = new Notification(title, { body, icon: '/icons/icon-192.png', tag: n.id });
+          osNotif.onclick = () => {
+            window.focus();
+            setActiveTxNotif(n);
+          };
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }, [pendingTxNotifs]);
+
+  const dismissTxNotif = async (notif) => {
+    try {
+      await api.post(`/notifications/${notif.id}/action`, { action: 'dismiss' });
+      queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      toast('Transaksi diabaikan.', 'info');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  };
 
   useEffect(() => {
     if (pendingInviteCode && user && family) {
@@ -131,6 +201,40 @@ export function AppShell() {
 
       {/* Main Content */}
       <main className="flex-1 w-full max-w-3xl mx-auto px-3.5 sm:px-5 pt-4 pb-28">
+        {pendingTxNotifs.length > 0 && (
+          <div className="mb-4 rounded-2xl border border-coral/50 bg-coral-soft/60 dark:bg-coral/15 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-sm">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <span className="w-9 h-9 rounded-xl bg-coral text-white flex items-center justify-center shrink-0">
+                <Bell className="w-4 h-4" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold text-slate-900 dark:text-slate-100 truncate">
+                  {pendingTxNotifs[0].title}
+                </p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                  Apakah ingin memasukkan transaksi ini ke rekap transaksi AyFa?
+                  {pendingTxNotifs.length > 1 ? ` (+${pendingTxNotifs.length - 1} lainnya)` : ''}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => dismissTxNotif(pendingTxNotifs[0])}
+                className="min-h-[36px] px-3 rounded-xl bg-white/80 dark:bg-dark-card border border-slate-200 dark:border-dark-border text-[11px] font-bold text-slate-700 dark:text-slate-200"
+              >
+                Tidak
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTxNotif(pendingTxNotifs[0])}
+                className="min-h-[36px] px-3 rounded-xl bg-teal-deep text-white text-[11px] font-bold"
+              >
+                Cek &amp; Simpan
+              </button>
+            </div>
+          </div>
+        )}
         <Outlet />
       </main>
 
@@ -190,6 +294,10 @@ export function AppShell() {
       <AccountFamilySheet
         open={accountSheetOpen}
         onClose={() => setAccountSheetOpen(false)}
+      />
+      <TxConfirmSheet
+        notif={activeTxNotif}
+        onClose={() => setActiveTxNotif(null)}
       />
     </div>
   );

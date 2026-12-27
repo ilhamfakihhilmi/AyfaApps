@@ -125,10 +125,13 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification.data || {};
-  const params = new URLSearchParams();
-  if (data.notifId) params.set('notifId', data.notifId);
-  if (event.action) params.set('action', event.action);
-  const targetUrl = `/si-kecil${params.toString() ? `?${params.toString()}` : ''}`;
+  let targetUrl = data.openPath || '';
+  if (!targetUrl) {
+    const params = new URLSearchParams();
+    if (data.notifId) params.set('notifId', data.notifId);
+    if (event.action) params.set('action', event.action);
+    targetUrl = `/si-kecil${params.toString() ? `?${params.toString()}` : ''}`;
+  }
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {

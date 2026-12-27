@@ -683,6 +683,7 @@ type NotificationPreferences struct {
 	Timezone           string          `json:"timezone" firestore:"timezone"`
 	LockScreenSafeText bool            `json:"lockScreenSafeText" firestore:"lockScreenSafeText"`
 	CoalesceWindowSec  int             `json:"coalesceWindowSec" firestore:"coalesceWindowSec"`
+	CaptureToken       string          `json:"-" firestore:"captureToken"`
 	UpdatedAt          time.Time       `json:"updatedAt" firestore:"updatedAt"`
 }
 

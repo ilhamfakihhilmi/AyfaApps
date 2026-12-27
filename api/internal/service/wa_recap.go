@@ -298,6 +298,17 @@ func indonesianMonthNumber(m string) int {
 }
 
 func parseAnyLineAmount(line string) (int64, bool) {
+	if m := currencyAmountRegex.FindStringSubmatch(line); len(m) >= 2 {
+		numStr := strings.TrimRight(m[1], ".,")
+		// Drop decimal cents like ",00" or ".00" if 1-2 digits follow the last separator
+		if idx := strings.LastIndexAny(numStr, ".,"); idx >= 0 && len(numStr)-idx-1 <= 2 && idx > 0 {
+			numStr = numStr[:idx]
+		}
+		clean := strings.ReplaceAll(strings.ReplaceAll(numStr, ".", ""), ",", "")
+		if v, err := strconv.ParseInt(clean, 10, 64); err == nil && v > 0 {
+			return v, true
+		}
+	}
 	if v, ok := parseCommaThousandsFromLine(line); ok {
 		return v, true
 	}

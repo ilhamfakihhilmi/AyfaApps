@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"sort"
@@ -35,6 +38,7 @@ var NotificationCategories = []string{
 	"milestone",
 	"monthly_age",
 	"daily_summary",
+	"tx_capture",
 }
 
 // FCMPusher abstracts push notification delivery so tests can inject a mock pusher.
@@ -286,6 +290,56 @@ func (s *NotificationService) ListDeviceTokens(ctx context.Context, uid string) 
 
 func (s *NotificationService) DeleteDeviceToken(ctx context.Context, uid, deviceID string) error {
 	return s.store.DeleteDeviceToken(ctx, uid, deviceID)
+}
+
+func (s *NotificationService) GetOrRotateCaptureToken(ctx context.Context, uid string, rotate bool) (string, error) {
+	prefs, _ := s.GetPreferences(ctx, uid)
+	if !rotate && strings.TrimSpace(prefs.CaptureToken) != "" {
+		return prefs.CaptureToken, nil
+	}
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	tok := hex.EncodeToString(buf)
+	prefs.CaptureToken = tok
+	prefs.UpdatedAt = time.Now()
+	if err := s.store.SaveNotificationPrefs(ctx, uid, prefs); err != nil {
+		return "", err
+	}
+	return tok, nil
+}
+
+func (s *NotificationService) VerifyCaptureToken(ctx context.Context, uid, provided string) bool {
+	provided = strings.TrimSpace(provided)
+	if uid == "" || provided == "" {
+		return false
+	}
+	prefs, err := s.store.GetNotificationPrefs(ctx, uid)
+	if err != nil || strings.TrimSpace(prefs.CaptureToken) == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(prefs.CaptureToken), []byte(provided)) == 1
+}
+
+// SendTxCapturePush sends a lock-screen-safe push notification that routes to the in-app tx confirmation sheet.
+func (s *NotificationService) SendTxCapturePush(ctx context.Context, uid string, n *domain.InAppNotification, now time.Time) {
+	prefs, _ := s.GetPreferences(ctx, uid)
+	if !categoryEnabled(prefs, "tx_capture") {
+		return
+	}
+	if IsInQuietHours(now, prefs) && !n.Important {
+		return
+	}
+	pushTitle, pushBody := n.SafeLockTitle, n.SafeLockBody
+	if !prefs.LockScreenSafeText {
+		pushTitle, pushBody = n.Title, n.Body
+	}
+	s.sendPushToUser(ctx, uid, pushTitle, pushBody, map[string]string{
+		"notifId":  n.ID,
+		"openPath": "/?txNotif=" + n.ID,
+		"category": "tx_capture",
+	})
 }
 
 // --- Reminders CRUD & Scheduling ---
@@ -770,6 +824,14 @@ func (s *NotificationService) ActOnNotification(ctx context.Context, uid, notifI
 			}
 		}
 		n.Status = "done"
+		n.ReadAt = &now
+		n.ActedAt = &now
+		n.UpdatedAt = now
+		if err := s.store.SaveNotification(ctx, uid, n); err != nil {
+			return nil, err
+		}
+	case "dismiss":
+		n.Status = "cancelled"
 		n.ReadAt = &now
 		n.ActedAt = &now
 		n.UpdatedAt = now
