@@ -30,6 +30,7 @@ import { consumeSharedReceipt, extractTextWithOCR } from '../../lib/shareTarget'
 import { createSpeechSession } from '../../lib/voiceTx';
 import { Badge, Button, Card, EmptyState, Skeleton } from '../../components/UI';
 import { Input, MoneyInput, Select } from '../../components/FormFields';
+import { WARecapPanel } from './WARecapPanel';
 
 const TABS = [
   { id: 'ai', label: 'Chat AI' },
@@ -70,8 +71,16 @@ export function PraktisPage() {
   const [chatInput, setChatInput] = useState('');
   const [chatBusy, setChatBusy] = useState(false);
   const [aiDraft, setAiDraft] = useState(null);
+  const [aiSubTab, setAiSubTab] = useState(() => (params.get('mode') === 'wa' ? 'wa' : 'chat'));
+  const [waPrefill, setWaPrefill] = useState('');
   const [chatListening, setChatListening] = useState(false);
   const chatSpeechRef = useRef(null);
+
+  const looksLikeWARecap = (() => {
+    const lines = chatInput.split('\n').map((l) => l.trim()).filter(Boolean);
+    const numLines = lines.filter((l) => /\d[\d.,]{2,}/.test(l)).length;
+    return lines.length >= 2 && numLines >= 2;
+  })();
 
   useEffect(() => () => chatSpeechRef.current?.abort(), []);
 
@@ -384,67 +393,114 @@ export function PraktisPage() {
       {/* Chat AI */}
       {active === 'ai' && (
         <div className="space-y-3">
-          <Card className="p-4 space-y-3 max-h-[380px] overflow-y-auto">
-            {messages.map((m, idx) => (
-              <div key={idx} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                <div
-                  className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-line ${
-                    m.role === 'user'
-                      ? 'bg-teal-deep text-white'
-                      : 'bg-cream dark:bg-dark-bg text-slate-800 dark:text-slate-100 border border-slate-200/60 dark:border-dark-border'
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-white dark:bg-dark-card border border-slate-200/70 dark:border-dark-border">
+            {[
+              { id: 'chat', label: 'Chat Cepat' },
+              { id: 'wa', label: 'Tempel Rekap WA' },
+            ].map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setAiSubTab(m.id)}
+                className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors ${
+                  aiSubTab === m.id ? 'bg-teal-deep text-white' : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          {aiSubTab === 'wa' ? (
+            <WARecapPanel
+              wallets={wallets}
+              prefillText={waPrefill}
+              onPrefillConsumed={() => setWaPrefill('')}
+            />
+          ) : (
+            <>
+              <Card className="p-4 space-y-3 max-h-[380px] overflow-y-auto">
+                {messages.map((m, idx) => (
+                  <div key={idx} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                    <div
+                      className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-line ${
+                        m.role === 'user'
+                          ? 'bg-teal-deep text-white'
+                          : 'bg-cream dark:bg-dark-bg text-slate-800 dark:text-slate-100 border border-slate-200/60 dark:border-dark-border'
+                      }`}
+                    >
+                      {m.text}
+                    </div>
+                  </div>
+                ))}
+              </Card>
+
+              {looksLikeWARecap && (
+                <Card className="p-3 border-coral/50 bg-coral-soft/45 dark:bg-coral/15 flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-semibold text-coral-dark dark:text-coral">
+                    Terdeteksi rekap WA multi-baris!
+                  </p>
+                  <Button
+                    variant="coral"
+                    onClick={() => {
+                      setWaPrefill(chatInput);
+                      setChatInput('');
+                      setAiSubTab('wa');
+                    }}
+                    className="text-[11px] min-h-[34px] px-3"
+                  >
+                    Buka di Tabel Review
+                  </Button>
+                </Card>
+              )}
+
+              {aiDraft && (
+                <Card className="p-4 border-coral/50 bg-coral-soft/40 dark:bg-coral/10 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-bold text-coral-dark dark:text-coral flex items-center gap-1.5">
+                      <Sparkles className="w-4 h-4" /> Konfirmasi Draf AI (Belum Tersimpan)
+                    </p>
+                    <Badge tone="coral">{aiDraft.type}</Badge>
+                  </div>
+                  <MoneyInput label="Nominal" value={aiDraft.amount} onChange={(v) => setAiDraft({ ...aiDraft, amount: v })} />
+                  <div className="grid grid-cols-2 gap-2">
+                    <Input label="Kategori" value={aiDraft.category} onChange={(e) => setAiDraft({ ...aiDraft, category: e.target.value })} />
+                    <Select label="Wallet" value={aiDraft.walletId} onChange={(e) => setAiDraft({ ...aiDraft, walletId: e.target.value })} options={wallets.map((w) => ({ value: w.id, label: w.name }))} />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button variant="ghost" onClick={() => setAiDraft(null)}>Batal</Button>
+                    <Button onClick={() => confirmDraft(aiDraft, setAiDraft)}>
+                      <Check className="w-4 h-4" /> Konfirmasi & Simpan
+                    </Button>
+                  </div>
+                </Card>
+              )}
+
+              <form onSubmit={sendChat} className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={toggleChatVoice}
+                  aria-label="Dikte suara"
+                  className={`min-h-[46px] min-w-[46px] rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                    chatListening
+                      ? 'bg-rose-600 text-white animate-pulse'
+                      : 'bg-teal-soft dark:bg-teal-deep/40 text-teal-deep dark:text-teal-200'
                   }`}
                 >
-                  {m.text}
-                </div>
-              </div>
-            ))}
-          </Card>
-
-          {aiDraft && (
-            <Card className="p-4 border-coral/50 bg-coral-soft/40 dark:bg-coral/10 space-y-3">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-bold text-coral-dark dark:text-coral flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4" /> Konfirmasi Draf AI (Belum Tersimpan)
-                </p>
-                <Badge tone="coral">{aiDraft.type}</Badge>
-              </div>
-              <MoneyInput label="Nominal" value={aiDraft.amount} onChange={(v) => setAiDraft({ ...aiDraft, amount: v })} />
-              <div className="grid grid-cols-2 gap-2">
-                <Input label="Kategori" value={aiDraft.category} onChange={(e) => setAiDraft({ ...aiDraft, category: e.target.value })} />
-                <Select label="Wallet" value={aiDraft.walletId} onChange={(e) => setAiDraft({ ...aiDraft, walletId: e.target.value })} options={wallets.map((w) => ({ value: w.id, label: w.name }))} />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <Button variant="ghost" onClick={() => setAiDraft(null)}>Batal</Button>
-                <Button onClick={() => confirmDraft(aiDraft, setAiDraft)}>
-                  <Check className="w-4 h-4" /> Konfirmasi & Simpan
+                  {chatListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                </button>
+                <input
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  placeholder='Mis. "beli kopi 45rb gopay"...'
+                  className="flex-1 min-h-[46px] px-4 rounded-xl bg-white dark:bg-dark-card border border-slate-200 dark:border-dark-border text-sm focus:outline-none focus:ring-2 focus:ring-teal-deep/40"
+                />
+                <Button type="submit" disabled={chatBusy} className="px-4">
+                  <Send className="w-4 h-4" />
                 </Button>
-              </div>
-            </Card>
+              </form>
+            </>
           )}
-
-          <form onSubmit={sendChat} className="flex gap-2">
-            <button
-              type="button"
-              onClick={toggleChatVoice}
-              aria-label="Dikte suara"
-              className={`min-h-[46px] min-w-[46px] rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-                chatListening
-                  ? 'bg-rose-600 text-white animate-pulse'
-                  : 'bg-teal-soft dark:bg-teal-deep/40 text-teal-deep dark:text-teal-200'
-              }`}
-            >
-              {chatListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-            </button>
-            <input
-              value={chatInput}
-              onChange={(e) => setChatInput(e.target.value)}
-              placeholder='Mis. "beli kopi 45rb gopay"...'
-              className="flex-1 min-h-[46px] px-4 rounded-xl bg-white dark:bg-dark-card border border-slate-200 dark:border-dark-border text-sm focus:outline-none focus:ring-2 focus:ring-teal-deep/40"
-            />
-            <Button type="submit" disabled={chatBusy} className="px-4">
-              <Send className="w-4 h-4" />
-            </Button>
-          </form>
         </div>
       )}
 

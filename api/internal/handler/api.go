@@ -74,6 +74,7 @@ func (h *APIHandler) Health(c *gin.Context) {
 		"mode":               h.appMode,
 		"version":            "1.0.0",
 		"aiVisionEnabled":    h.tools.HasVisionAI(),
+		"geminiModel":        h.tools.GeminiModel(),
 		"hasRegisteredUsers": hasRegistered,
 		"time":               time.Now().Format(time.RFC3339),
 	})

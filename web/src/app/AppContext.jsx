@@ -19,6 +19,7 @@ export function AppProvider({ children }) {
   const [family, setFamily] = useState(null);
   const [mode, setMode] = useState('dev');
   const [aiVisionEnabled, setAiVisionEnabled] = useState(false);
+  const [geminiModel, setGeminiModel] = useState('gemini-2.5-pro');
   const [hasRegisteredUsers, setHasRegisteredUsers] = useState(() => localStorage.getItem('ayfa_has_account') === 'true');
   const [devAccounts, setDevAccounts] = useState([]);
   const [bootLoading, setBootLoading] = useState(true);
@@ -189,6 +190,9 @@ export function AppProvider({ children }) {
         if (!cancelled && health?.mode) setMode(health.mode);
         if (!cancelled && typeof health?.aiVisionEnabled === 'boolean') {
           setAiVisionEnabled(health.aiVisionEnabled);
+        }
+        if (!cancelled && health?.geminiModel) {
+          setGeminiModel(health.geminiModel);
         }
         if (!cancelled && health?.hasRegisteredUsers) {
           localStorage.setItem('ayfa_has_account', 'true');
@@ -378,6 +382,7 @@ export function AppProvider({ children }) {
     familyId: family?.id || '',
     mode,
     aiVisionEnabled,
+    geminiModel,
     hasRealAccount,
     devAccounts,
     bootLoading,

@@ -23,6 +23,7 @@ func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth
 	fam := service.NewFamilyService(store)
 	prv := service.NewPrivateService(store, cfg.EncryptionKey, cfg.PrivateSessionSecret)
 	tools := service.NewToolsService(store, fin, cfg.GeminiAPIKey)
+	tools.SetGeminiModel(cfg.GeminiModel)
 	notif := service.NewNotificationService(store, pusher)
 	child := service.NewChildService(store, fin)
 	child.SetNotificationService(notif)
@@ -162,6 +163,10 @@ func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth
 	famGrp.POST("/splits/:id/settle", h.SettleSplit)
 
 	famGrp.POST("/ai/chat", h.AIChat)
+	famGrp.POST("/ai/wa-recap/parse", h.ParseWARecap)
+	famGrp.POST("/ai/wa-recap/confirm", h.ConfirmWARecap)
+	famGrp.GET("/ai/category-rules", h.ListCategoryRules)
+	famGrp.DELETE("/ai/category-rules/:keyword", h.DeleteCategoryRule)
 	famGrp.POST("/tools/scan-receipt", h.ScanReceipt)
 	famGrp.POST("/tools/import", h.ImportTransactions)
 	famGrp.GET("/tools/export.xlsx", h.ExportExcel)

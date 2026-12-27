@@ -20,10 +20,14 @@ import (
 	"ayfa-api/internal/repository"
 )
 
+type WARecapLLMFunc func(ctx context.Context, rawText string, rules map[string]string, wallets []domain.Wallet) ([]WARecapRawItem, string, error)
+
 type ToolsService struct {
 	store        repository.Store
 	finance      *FinanceService
 	geminiAPIKey string
+	geminiModel  string
+	waRecapLLM   WARecapLLMFunc
 }
 
 func NewToolsService(store repository.Store, finance *FinanceService, geminiAPIKey string) *ToolsService {
@@ -31,7 +35,25 @@ func NewToolsService(store repository.Store, finance *FinanceService, geminiAPIK
 		store:        store,
 		finance:      finance,
 		geminiAPIKey: strings.TrimSpace(geminiAPIKey),
+		geminiModel:  "gemini-2.5-pro",
 	}
+}
+
+func (s *ToolsService) SetGeminiModel(model string) {
+	if m := strings.TrimSpace(model); m != "" {
+		s.geminiModel = m
+	}
+}
+
+func (s *ToolsService) GeminiModel() string {
+	if s.geminiModel == "" {
+		return "gemini-2.5-pro"
+	}
+	return s.geminiModel
+}
+
+func (s *ToolsService) SetWARecapLLM(fn WARecapLLMFunc) {
+	s.waRecapLLM = fn
 }
 
 func (s *ToolsService) HasVisionAI() bool {
@@ -395,8 +417,17 @@ func (s *ToolsService) AIChat(ctx context.Context, familyID, message string) (*A
 		}, nil
 	}
 
+	if s.geminiAPIKey != "" {
+		if reply, err := s.askGeminiFinancialQA(ctx, familyID, msg); err == nil && strings.TrimSpace(reply) != "" {
+			return &AIChatResponse{
+				Reply:                reply,
+				RequiresConfirmation: false,
+			}, nil
+		}
+	}
+
 	return &AIChatResponse{
-		Reply:                "Coba tulis seperti: \"beli kopi 45rb gopay\", \"gaji 10jt bca\", \"transfer 500rb bca ke tabungan\", atau tanya \"berapa uang bebas bulan ini?\".",
+		Reply:                "Coba tulis seperti: \"beli kopi 45rb gopay\", \"gaji 10jt bca\", \"transfer 500rb bca ke tabungan\", tanya \"berapa uang bebas bulan ini?\", atau pakai tab \"Tempel Rekap WA\" untuk rekap panjang.",
 		RequiresConfirmation: false,
 	}, nil
 }

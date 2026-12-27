@@ -37,18 +37,28 @@ type HomeCardConfig struct {
 	Widgets    []string `json:"widgets,omitempty" firestore:"widgets"`
 }
 
+// RecapImportLog records previously confirmed WhatsApp recap imports for duplicate detection.
+type RecapImportLog struct {
+	Hash        string    `json:"hash" firestore:"hash"`
+	ImportedAt  time.Time `json:"importedAt" firestore:"importedAt"`
+	ItemCount   int       `json:"itemCount" firestore:"itemCount"`
+	TotalAmount int64     `json:"totalAmount" firestore:"totalAmount"`
+}
+
 // Family represents a shared family workspace stored at families/{familyId}.
 type Family struct {
-	ID                   string          `json:"id" firestore:"id"`
-	Name                 string          `json:"name" firestore:"name"`
-	Timezone             string          `json:"timezone" firestore:"timezone"` // default Asia/Jakarta
-	Currency             string          `json:"currency" firestore:"currency"` // default IDR
-	AllocationNeedsPct   int64           `json:"allocationNeedsPct" firestore:"allocationNeedsPct"`
-	AllocationWantsPct   int64           `json:"allocationWantsPct" firestore:"allocationWantsPct"`
-	AllocationSavingsPct int64           `json:"allocationSavingsPct" firestore:"allocationSavingsPct"`
-	HomeCard             *HomeCardConfig `json:"homeCard,omitempty" firestore:"homeCard"`
-	CreatedBy            string          `json:"createdBy" firestore:"createdBy"`
-	CreatedAt            time.Time       `json:"createdAt" firestore:"createdAt"`
+	ID                   string            `json:"id" firestore:"id"`
+	Name                 string            `json:"name" firestore:"name"`
+	Timezone             string            `json:"timezone" firestore:"timezone"` // default Asia/Jakarta
+	Currency             string            `json:"currency" firestore:"currency"` // default IDR
+	AllocationNeedsPct   int64             `json:"allocationNeedsPct" firestore:"allocationNeedsPct"`
+	AllocationWantsPct   int64             `json:"allocationWantsPct" firestore:"allocationWantsPct"`
+	AllocationSavingsPct int64             `json:"allocationSavingsPct" firestore:"allocationSavingsPct"`
+	HomeCard             *HomeCardConfig   `json:"homeCard,omitempty" firestore:"homeCard"`
+	CategoryRules        map[string]string `json:"categoryRules,omitempty" firestore:"categoryRules"`
+	RecapImports         []RecapImportLog  `json:"recapImports,omitempty" firestore:"recapImports"`
+	CreatedBy            string            `json:"createdBy" firestore:"createdBy"`
+	CreatedAt            time.Time         `json:"createdAt" firestore:"createdAt"`
 }
 
 type Member struct {
