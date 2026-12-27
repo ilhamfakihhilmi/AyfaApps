@@ -5,14 +5,13 @@ import {
   Check,
   CheckCheck,
   Clock,
-  Copy,
   Lock,
   ShoppingCart,
   Smartphone,
   Trash2,
 } from 'lucide-react';
 import { useApp } from '../../app/AppContext';
-import { api, getApiBase } from '../../lib/api';
+import { api } from '../../lib/api';
 import { requestPushNotificationPermission } from '../../lib/firebase';
 import { getNotificationPermissionState, subscribeToWebPush } from '../../lib/osNotify';
 import { BottomSheet } from '../../components/BottomSheet';
@@ -67,7 +66,7 @@ function getOrCreateDeviceId() {
 }
 
 export function NotificationCenterSheet({ open, onClose, highlightNotifId = '' }) {
-  const { familyId, user, vapidPublicKey, toast } = useApp();
+  const { familyId, vapidPublicKey, toast } = useApp();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState('inbox'); // 'inbox' | 'settings'
   const [busy, setBusy] = useState(false);
@@ -93,16 +92,6 @@ export function NotificationCenterSheet({ open, onClose, highlightNotifId = '' }
     enabled: Boolean(open && tab === 'settings'),
   });
   const devices = Array.isArray(devicesData) ? devicesData : [];
-
-  const { data: captureData } = useQuery({
-    queryKey: ['captureToken'],
-    queryFn: () => api.get('/me/capture-token'),
-    enabled: Boolean(open && tab === 'settings'),
-  });
-  const cronSweepUrl =
-    captureData?.token && user?.uid
-      ? `${getApiBase()}/ingest/sweep?uid=${encodeURIComponent(user.uid)}&token=${encodeURIComponent(captureData.token)}`
-      : '';
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ['notifications'] });
@@ -176,16 +165,6 @@ export function NotificationCenterSheet({ open, onClose, highlightNotifId = '' }
       toast(err.message || 'Gagal mengaktifkan notifikasi perangkat.', 'error');
     } finally {
       setBusy(false);
-    }
-  };
-
-  const handleCopyCronUrl = async () => {
-    if (!cronSweepUrl) return;
-    try {
-      await navigator.clipboard.writeText(cronSweepUrl);
-      toast('URL Cron 1 Menit berhasil disalin!', 'success');
-    } catch {
-      toast('Gagal menyalin otomatis. Salin manual dari kotak.', 'info');
     }
   };
 
@@ -446,27 +425,12 @@ export function NotificationCenterSheet({ open, onClose, highlightNotifId = '' }
               )}
             </Card>
 
-            {/* Free 1-Minute Background Cron Guide */}
-            <Card className="p-3.5 space-y-2">
-              <p className="text-xs font-extrabold">Pengingat Otomatis Saat App Ditutup (1 Menit)</p>
+            {/* Automatic Background Delivery Info */}
+            <Card className="p-3.5 space-y-1.5">
+              <p className="text-xs font-extrabold">Pengingat Otomatis Saat App Ditutup</p>
               <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                Aktivitas pasangan &amp; notifikasi transaksi langsung masuk otomatis. Agar <strong>jadwal pengingat terjadwal</strong> (ganti popok, obat, dll.) dicek tepat tiap 1 menit saat AyFa ditutup total, pasang URL gratis berikut di <strong>cron-job.org</strong>:
+                Jadwal pengingat Si Kecil (menyusu, pumping, ganti popok, obat, dan pengingat custom) otomatis dikirim lewat Web Push tepat pada waktunya walau aplikasi ditutup — tanpa perlu setting cron manual. Pastikan status perangkat di atas bertanda <strong>Web Push Aktif</strong>.
               </p>
-              <div className="text-[11px] text-slate-600 dark:text-slate-300 space-y-0.5 pl-1">
-                <p>1. Daftar gratis di <strong>cron-job.org</strong> → <em>Create Cronjob</em>.</p>
-                <p>2. Tempel URL di bawah &amp; pilih jadwal <strong>Every 1 minute</strong>.</p>
-                <p>3. Simpan — selesai! Gratis 100% tanpa kartu kredit.</p>
-              </div>
-              {cronSweepUrl && (
-                <div className="space-y-1.5 pt-1">
-                  <div className="p-2 rounded-xl bg-cream dark:bg-dark-bg border border-slate-200 dark:border-dark-border text-[10px] font-mono break-all text-slate-700 dark:text-slate-200">
-                    {cronSweepUrl}
-                  </div>
-                  <Button variant="soft" onClick={handleCopyCronUrl} className="w-full text-xs">
-                    <Copy className="w-3.5 h-3.5" /> Salin URL Cron 1 Menit
-                  </Button>
-                </div>
-              )}
             </Card>
           </div>
         )}

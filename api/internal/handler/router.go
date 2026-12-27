@@ -30,6 +30,9 @@ func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth
 		PrivateKey: cfg.VAPIDPrivateKey,
 		Subject:    cfg.VAPIDSubject,
 	})
+	if qSched := service.NewHTTPQueueScheduler(cfg.SchedulerEnqueueURL, cfg.CloudTasksSecret); qSched != nil {
+		notif.SetScheduler(qSched)
+	}
 	child := service.NewChildService(store, fin)
 	child.SetNotificationService(notif)
 	h := NewAPIHandler(cfg.AppMode, store, fin, fam, prv, tools, child)

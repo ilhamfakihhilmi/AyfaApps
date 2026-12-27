@@ -140,7 +140,7 @@ export function RemindersSection({ child, nightMode = false }) {
       scheduleMode: form.kind === 'medicine' ? (form.scheduleMode === 'interval' ? 'fixed_times' : form.scheduleMode) : form.scheduleMode,
       intervalMinutes: parseInt(form.intervalMinutes || '180', 10) || 180,
       fixedTimes,
-      nextTriggerAt: form.nextTriggerAt ? new Date(form.nextTriggerAt).toISOString() : '',
+      nextTriggerAt: form.scheduleMode === 'one_time' && form.nextTriggerAt ? new Date(form.nextTriggerAt).toISOString() : '',
       recipientScope: form.recipientScope,
       important: form.important,
     };
@@ -446,7 +446,7 @@ export function RemindersSection({ child, nightMode = false }) {
             <Input
               label="Interval (menit)"
               type="number"
-              min="15"
+              min="1"
               value={form.intervalMinutes}
               onChange={(e) => setForm({ ...form, intervalMinutes: e.target.value })}
               required

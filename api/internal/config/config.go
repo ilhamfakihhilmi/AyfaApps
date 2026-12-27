@@ -18,6 +18,7 @@ type Config struct {
 	EncryptionKey           []byte
 	PrivateSessionSecret    string
 	CloudTasksSecret        string
+	SchedulerEnqueueURL     string
 	FirebaseProjectID       string
 	FirebaseCredentialsJSON string
 	GeminiAPIKey            string
@@ -71,6 +72,7 @@ func Load() (*Config, error) {
 		EncryptionKey:           encKey,
 		PrivateSessionSecret:    sessionSecret,
 		CloudTasksSecret:        cloudTasksSecret,
+		SchedulerEnqueueURL:     strings.TrimSpace(os.Getenv("SCHEDULER_ENQUEUE_URL")),
 		FirebaseProjectID:       strings.TrimSpace(os.Getenv("FIREBASE_PROJECT_ID")),
 		FirebaseCredentialsJSON: strings.TrimSpace(os.Getenv("FIREBASE_CREDENTIALS_JSON")),
 		GeminiAPIKey:            strings.TrimSpace(os.Getenv("GEMINI_API_KEY")),

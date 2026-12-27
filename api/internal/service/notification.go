@@ -90,6 +90,7 @@ type NotificationService struct {
 	store          repository.Store
 	pusher         FCMPusher
 	webPush        WebPushSender
+	scheduler      ReminderScheduler
 	vapidPublicKey string
 }
 
@@ -527,6 +528,7 @@ func (s *NotificationService) CreateReminder(ctx context.Context, familyID, chil
 	if err := s.store.SaveChildReminder(ctx, familyID, childID, rem, actor, "create"); err != nil {
 		return nil, err
 	}
+	s.scheduleReminder(ctx, rem)
 	return rem, nil
 }
 
@@ -535,6 +537,8 @@ func (s *NotificationService) UpdateReminder(ctx context.Context, familyID, chil
 	if err != nil {
 		return nil, err
 	}
+	prevEnabled := rem.Enabled
+	prevInterval := rem.IntervalMinutes
 	if strings.TrimSpace(in.Kind) != "" && validReminderKinds[strings.ToLower(strings.TrimSpace(in.Kind))] {
 		rem.Kind = strings.ToLower(strings.TrimSpace(in.Kind))
 	}
@@ -558,6 +562,8 @@ func (s *NotificationService) UpdateReminder(ctx context.Context, familyID, chil
 		rem.NextTriggerAt = strings.TrimSpace(in.NextTriggerAt)
 	} else if rem.ScheduleMode == "fixed_times" && len(rem.FixedTimes) > 0 {
 		rem.NextTriggerAt = nextFixedTimeTrigger(time.Now(), rem.FixedTimes, "Asia/Jakarta")
+	} else if rem.ScheduleMode == "interval" && rem.IntervalMinutes > 0 && (rem.IntervalMinutes != prevInterval || (!prevEnabled && (in.Enabled == nil || *in.Enabled)) || rem.NextTriggerAt == "") {
+		rem.NextTriggerAt = time.Now().Add(time.Duration(rem.IntervalMinutes) * time.Minute).Format(time.RFC3339)
 	}
 	rem.Important = in.Important
 	if in.Enabled != nil {
@@ -575,6 +581,7 @@ func (s *NotificationService) UpdateReminder(ctx context.Context, familyID, chil
 	if err := s.store.SaveChildReminder(ctx, familyID, childID, rem, actor, "update"); err != nil {
 		return nil, err
 	}
+	s.scheduleReminder(ctx, rem)
 	return rem, nil
 }
 
@@ -707,6 +714,7 @@ func (s *NotificationService) ActOnReminder(ctx context.Context, familyID, child
 		if err := s.store.SaveChildReminder(ctx, familyID, childID, rem, actor, "update"); err != nil {
 			return nil, err
 		}
+		s.scheduleReminder(ctx, rem)
 		// Mark actor's notifications done & cancel partner's pending reminder notifications
 		if actor.UID != "" {
 			if notifs, err := s.store.ListNotifications(ctx, actor.UID, 100); err == nil {
@@ -733,6 +741,7 @@ func (s *NotificationService) ActOnReminder(ctx context.Context, familyID, child
 		if err := s.store.SaveChildReminder(ctx, familyID, childID, rem, actor, "update"); err != nil {
 			return nil, err
 		}
+		s.scheduleReminder(ctx, rem)
 		if actor.UID != "" {
 			if notifs, err := s.store.ListNotifications(ctx, actor.UID, 100); err == nil {
 				for i := range notifs {
@@ -936,6 +945,7 @@ func (s *NotificationService) NotifyPartnerActivity(ctx context.Context, familyI
 					r.ScheduleVersion++
 					r.UpdatedAt = now
 					_ = s.store.SaveChildReminder(ctx, familyID, ch.ID, &r, actor, "update")
+					s.scheduleReminder(ctx, &r)
 					s.cancelPendingReminderNotifications(ctx, familyID, r.ID, "")
 				}
 			}
@@ -1204,6 +1214,7 @@ func (s *NotificationService) DispatchSingleReminder(ctx context.Context, family
 			"familyId":   familyID,
 			"childId":    childID,
 			"actions":    "done,snooze",
+			"important":  strconv.FormatBool(rem.Important),
 			"category":   rem.Kind,
 		})
 		sent++
@@ -1212,6 +1223,14 @@ func (s *NotificationService) DispatchSingleReminder(ctx context.Context, family
 		rem.LastDispatchedKey = idempotencyKey
 		rem.UpdatedAt = now
 		_ = s.store.SaveChildReminder(ctx, familyID, childID, rem, &domain.Member{UID: "system", DisplayName: "Sistem"}, "update")
+	}
+	if rem.ScheduleMode == "fixed_times" && len(rem.FixedTimes) > 0 && rem.SnoozedUntil == "" {
+		if t, err := time.Parse(time.RFC3339, rem.NextTriggerAt); err == nil && !t.After(now.Add(30*time.Second)) {
+			rem.NextTriggerAt = nextFixedTimeTrigger(now, rem.FixedTimes, "Asia/Jakarta")
+			rem.UpdatedAt = now
+			_ = s.store.SaveChildReminder(ctx, familyID, childID, rem, &domain.Member{UID: "system", DisplayName: "Sistem"}, "update")
+			s.scheduleReminder(ctx, rem)
+		}
 	}
 	return &DispatchResult{Sent: sent}, nil
 }

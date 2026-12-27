@@ -1,6 +1,37 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "functions": {
+    "api/schedule-reminder.js": {
+      "maxDuration": 30
+    },
+    "api/dispatch-reminder.js": {
+      "maxDuration": 30,
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "ayfa-reminders",
+          "retryAfterSeconds": 15,
+          "maxDeliveries": 6
+        }
+      ]
+    },
+    "api/sweep-reminders.js": {
+      "maxDuration": 60,
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ]
+    }
+  },
+  "schedules": {
+    "sweep-due-reminders": {
+      "schedule": "*/15 * * * *",
+      "function": "api/sweep-reminders"
+    }
+  },
   "headers": [
     {
       "source": "/sw.js",
@@ -18,7 +49,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!assets/|icons/|sw\\.js|registerSW\\.js|manifest\\.webmanifest|favicon\\.ico).*)",
+      "source": "/((?!api/|assets/|icons/|sw\\.js|registerSW\\.js|manifest\\.webmanifest|favicon\\.ico).*)",
       "destination": "/index.html"
     }
   ]
