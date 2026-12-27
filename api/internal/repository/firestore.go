@@ -207,7 +207,7 @@ func (s *FirestoreStore) AddMember(ctx context.Context, familyID string, m *doma
 		if err := tx.Set(s.famCol(familyID, "members").Doc(m.UID), m); err != nil {
 			return err
 		}
-		return tx.Update(s.client.Collection("users").Doc(m.UID), []firestore.Update{{Path: "familyId", Value: familyID}})
+		return tx.Set(s.client.Collection("users").Doc(m.UID), map[string]any{"familyId": familyID}, firestore.MergeAll)
 	})
 	if err == nil {
 		s.publish(familyID, "members", "create", m, fmt.Sprintf("%s bergabung ke ruang keluarga", m.DisplayName))
@@ -237,7 +237,18 @@ func (s *FirestoreStore) UpdateMemberProfile(ctx context.Context, familyID, uid,
 }
 
 func (s *FirestoreStore) CreateInvite(ctx context.Context, familyID string, inv *domain.Invite) error {
-	_, err := s.famCol(familyID, "invites").Doc(inv.ID).Set(ctx, inv)
+	norm := strings.ToUpper(strings.TrimSpace(inv.Code))
+	inv.Code = norm
+	if _, err := s.famCol(familyID, "invites").Doc(inv.ID).Set(ctx, inv); err != nil {
+		return err
+	}
+	// Top-level O(1) lookup doc avoids Firestore CollectionGroup single-field index requirement.
+	_, err := s.client.Collection("inviteCodes").Doc(norm).Set(ctx, map[string]any{
+		"familyId":  familyID,
+		"inviteId":  inv.ID,
+		"code":      norm,
+		"createdAt": inv.CreatedAt,
+	})
 	return err
 }
 
@@ -246,20 +257,66 @@ func (s *FirestoreStore) ListInvites(ctx context.Context, familyID string) ([]do
 }
 
 func (s *FirestoreStore) FindInviteByCode(ctx context.Context, code string) (*domain.Invite, error) {
-	iter := s.client.CollectionGroup("invites").Where("code", "==", strings.ToUpper(strings.TrimSpace(code))).Limit(1).Documents(ctx)
-	defer iter.Stop()
-	doc, err := iter.Next()
-	if err == iterator.Done {
+	norm := strings.ToUpper(strings.TrimSpace(code))
+	if norm == "" {
 		return nil, ErrNotFound
 	}
-	if err != nil {
+
+	// Step A: O(1) lookup in top-level inviteCodes collection (no index required).
+	idxSnap, err := s.client.Collection("inviteCodes").Doc(norm).Get(ctx)
+	if err == nil && idxSnap.Exists() {
+		var ptr struct {
+			FamilyID string `firestore:"familyId"`
+			InviteID string `firestore:"inviteId"`
+		}
+		if err := idxSnap.DataTo(&ptr); err == nil && ptr.FamilyID != "" && ptr.InviteID != "" {
+			invSnap, err := s.famCol(ptr.FamilyID, "invites").Doc(ptr.InviteID).Get(ctx)
+			if err == nil && invSnap.Exists() {
+				var inv domain.Invite
+				if err := invSnap.DataTo(&inv); err == nil {
+					return &inv, nil
+				}
+			}
+		}
+	} else if err != nil && status.Code(err) != codes.NotFound {
 		return nil, err
 	}
-	var inv domain.Invite
-	if err := doc.DataTo(&inv); err != nil {
-		return nil, err
+
+	// Step B: Backward-compatible scan per family using built-in single-field collection index (no CollectionGroup index needed).
+	famIter := s.client.Collection("families").Documents(ctx)
+	defer famIter.Stop()
+	for {
+		famDoc, err := famIter.Next()
+		if err == iterator.Done {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		invIter := s.famCol(famDoc.Ref.ID, "invites").Where("code", "==", norm).Limit(1).Documents(ctx)
+		invDoc, iErr := invIter.Next()
+		invIter.Stop()
+		if iErr == iterator.Done {
+			continue
+		}
+		if iErr != nil {
+			return nil, iErr
+		}
+		var inv domain.Invite
+		if err := invDoc.DataTo(&inv); err != nil {
+			return nil, err
+		}
+		// Best-effort backfill into inviteCodes for instant future lookups.
+		_, _ = s.client.Collection("inviteCodes").Doc(norm).Set(ctx, map[string]any{
+			"familyId":  inv.FamilyID,
+			"inviteId":  inv.ID,
+			"code":      norm,
+			"createdAt": inv.CreatedAt,
+		})
+		return &inv, nil
 	}
-	return &inv, nil
+
+	return nil, ErrNotFound
 }
 
 func (s *FirestoreStore) UpdateInvite(ctx context.Context, familyID string, inv *domain.Invite) error {

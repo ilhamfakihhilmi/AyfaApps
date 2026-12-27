@@ -337,8 +337,15 @@ export function AccountFamilySheet({ open, onClose }) {
     await logout();
   };
 
+  const cleanInviteInput = (raw) => {
+    const val = String(raw || '').trim();
+    const match = val.match(/[?&](?:invite|code)=([^&#\s]+)/i);
+    const extracted = match ? decodeURIComponent(match[1]) : val;
+    return extracted.replace(/\s+/g, '').toUpperCase();
+  };
+
   const handleAcceptInvite = async (rawCode) => {
-    const code = (rawCode || '').trim().toUpperCase();
+    const code = cleanInviteInput(rawCode);
     if (!code) {
       toast('Masukkan kode undangan terlebih dahulu.', 'error');
       return;

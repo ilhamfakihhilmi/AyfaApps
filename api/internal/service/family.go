@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log"
 	"math/big"
+	"net/url"
 	"strings"
 	"time"
 
@@ -102,13 +104,65 @@ func (s *FamilyService) CreateInvite(ctx context.Context, familyID, invitedEmail
 	return inv, nil
 }
 
+// NormalizeInviteCode trims whitespace/quotes, extracts ?invite=/code= from pasted URLs,
+// removes internal spaces, and ensures canonical "AYFA-XXXXXX" format.
+func NormalizeInviteCode(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.Trim(s, `"'`)
+	if s == "" {
+		return ""
+	}
+	lower := strings.ToLower(s)
+	if strings.Contains(lower, "invite=") || strings.Contains(lower, "code=") {
+		if u, err := url.Parse(s); err == nil {
+			q := u.Query()
+			if v := strings.TrimSpace(q.Get("invite")); v != "" {
+				s = v
+			} else if v := strings.TrimSpace(q.Get("code")); v != "" {
+				s = v
+			}
+		} else {
+			for _, key := range []string{"invite=", "code="} {
+				if idx := strings.Index(lower, key); idx >= 0 {
+					part := s[idx+len(key):]
+					if amp := strings.IndexAny(part, "&# \t\r\n"); amp >= 0 {
+						part = part[:amp]
+					}
+					s = strings.TrimSpace(part)
+					break
+				}
+			}
+		}
+	}
+	s = strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(s), " ", ""))
+	if strings.HasPrefix(s, "AYFA") && !strings.HasPrefix(s, "AYFA-") && len(s) == 10 {
+		s = "AYFA-" + s[4:]
+	} else if !strings.Contains(s, "-") && len(s) == 6 {
+		allAlnum := true
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+				allAlnum = false
+				break
+			}
+		}
+		if allAlnum {
+			s = "AYFA-" + s
+		}
+	}
+	return s
+}
+
 func (s *FamilyService) PreviewInvite(ctx context.Context, code string) (*domain.Invite, error) {
-	code = strings.ToUpper(strings.TrimSpace(code))
+	code = NormalizeInviteCode(code)
 	if code == "" {
 		return nil, errors.New("kode undangan wajib diisi")
 	}
 	inv, err := s.store.FindInviteByCode(ctx, code)
 	if err != nil {
+		if !errors.Is(err, repository.ErrNotFound) {
+			log.Printf("[invite] FindInviteByCode(%s) error: %v", code, err)
+		}
 		return nil, errors.New("kode undangan tidak ditemukan")
 	}
 	if inv.Status != "pending" {

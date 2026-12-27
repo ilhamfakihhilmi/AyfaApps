@@ -235,15 +235,23 @@ export function OnboardingPage() {
     }
   };
 
+  const cleanInviteInput = (raw) => {
+    const val = String(raw || '').trim();
+    const match = val.match(/[?&](?:invite|code)=([^&#\s]+)/i);
+    const extracted = match ? decodeURIComponent(match[1]) : val;
+    return extracted.replace(/\s+/g, '').toUpperCase();
+  };
+
   const handleAcceptInvite = async (e) => {
     e.preventDefault();
-    if (!inviteCode.trim()) {
+    const code = cleanInviteInput(inviteCode);
+    if (!code) {
       toast('Masukkan kode undangan terlebih dahulu.', 'error');
       return;
     }
     setBusy(true);
     try {
-      await api.post('/invites/accept', { code: inviteCode.trim().toUpperCase() });
+      await api.post('/invites/accept', { code });
       clearPendingInvite();
       await refreshMe();
       refreshDevAccounts?.();
