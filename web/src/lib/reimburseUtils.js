@@ -11,6 +11,10 @@ export function nextReimburseStatus(status) {
   return '';
 }
 
+export function shouldShowReimburseRecap({ pendingCount = 0, activeFilter = 'all' } = {}) {
+  return Number(pendingCount) > 0 || (Boolean(activeFilter) && activeFilter !== 'all');
+}
+
 export function getReimburseMeta(status) {
   const cur = normalizeReimburseStatus(status);
   if (cur === 'pending') {

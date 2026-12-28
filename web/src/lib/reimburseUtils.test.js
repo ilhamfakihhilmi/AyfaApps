@@ -4,6 +4,7 @@ import {
   getReimburseMeta,
   nextReimburseStatus,
   normalizeReimburseStatus,
+  shouldShowReimburseRecap,
 } from './reimburseUtils.js';
 
 test('normalizeReimburseStatus maps valid states and clears unknown values', () => {
@@ -34,4 +35,11 @@ test('getReimburseMeta returns clear swipe-right next labels and toast messages'
   assert.equal(done.label, 'Sudah Diganti');
   assert.equal(done.nextStatus, '');
   assert.equal(done.nextLabel, 'Batal Talangan');
+});
+
+test('shouldShowReimburseRecap hides card once all talangan are reimbursed', () => {
+  assert.equal(shouldShowReimburseRecap({ pendingCount: 0, activeFilter: 'all' }), false);
+  assert.equal(shouldShowReimburseRecap({ pendingCount: 2, activeFilter: 'all' }), true);
+  assert.equal(shouldShowReimburseRecap({ pendingCount: 0, activeFilter: 'reimbursed' }), true);
+  assert.equal(shouldShowReimburseRecap({ pendingCount: 0, activeFilter: 'pending' }), true);
 });
