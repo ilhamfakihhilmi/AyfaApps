@@ -29,6 +29,7 @@ import {
   compressImageToDataUrl,
   fetchTodayWeather,
   getIndonesianGreeting,
+  loadCachedWeather,
 } from '../../lib/homeCard';
 import { BottomSheet } from '../../components/BottomSheet';
 import { Input, Select } from '../../components/FormFields';
@@ -56,11 +57,27 @@ export function HomeHeroCard({ dash }) {
   const [photoBusy, setPhotoBusy] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  const ibadah = useIbadahData({ syncTimers: false });
   const savedCard = family?.homeCard || {};
   const coverImage = savedCard.coverImage || '';
-  const city = savedCard.city || 'Jakarta';
-  const lat = typeof savedCard.lat === 'number' && savedCard.lat !== 0 ? savedCard.lat : -6.2088;
-  const lon = typeof savedCard.lon === 'number' && savedCard.lon !== 0 ? savedCard.lon : 106.8456;
+  const hasIbadahCoords =
+    Number.isFinite(Number(ibadah.prefs?.latitude)) &&
+    Number(ibadah.prefs?.latitude) !== 0 &&
+    Number.isFinite(Number(ibadah.prefs?.longitude)) &&
+    Number(ibadah.prefs?.longitude) !== 0;
+  const city = savedCard.city || (hasIbadahCoords ? ibadah.prefs.cityName : '') || 'Jakarta';
+  const lat =
+    typeof savedCard.lat === 'number' && savedCard.lat !== 0
+      ? savedCard.lat
+      : hasIbadahCoords
+        ? Number(ibadah.prefs.latitude)
+        : -6.2088;
+  const lon =
+    typeof savedCard.lon === 'number' && savedCard.lon !== 0
+      ? savedCard.lon
+      : hasIbadahCoords
+        ? Number(ibadah.prefs.longitude)
+        : 106.8456;
   const activeWidgets = Array.isArray(savedCard.widgets) ? savedCard.widgets : DEFAULT_HOME_WIDGETS;
   const greetingText = savedCard.greeting || `${getIndonesianGreeting()}, ${family?.name || 'Keluarga'}`;
 
@@ -79,11 +96,11 @@ export function HomeHeroCard({ dash }) {
   const { data: weatherSlots } = useQuery({
     queryKey: ['weather', lat.toFixed(2), lon.toFixed(2)],
     queryFn: () => fetchTodayWeather(lat, lon),
+    initialData: () => loadCachedWeather(lat, lon) || undefined,
     enabled: needsWeather,
     staleTime: 1000 * 60 * 30,
     retry: 1,
   });
-  const ibadah = useIbadahData({ syncTimers: false });
 
   const openConfigSheet = () => {
     setDraft({
@@ -553,6 +570,23 @@ export function HomeHeroCard({ dash }) {
                 <LocateFixed className="w-4 h-4" /> GPS
               </Button>
             </div>
+            {hasIbadahCoords && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDraft((d) => ({
+                    ...d,
+                    city: ibadah.prefs.cityName || 'Lokasi Ibadah',
+                    lat: Number(ibadah.prefs.latitude),
+                    lon: Number(ibadah.prefs.longitude),
+                  }));
+                  toast(`Kota cuaca disamakan dengan lokasi Ibadah (${ibadah.prefs.cityName}).`, 'info');
+                }}
+                className="text-[11px] font-bold text-teal-deep dark:text-teal-300 flex items-center gap-1"
+              >
+                <MoonStar className="w-3.5 h-3.5" /> Ikuti lokasi Ibadah ({ibadah.prefs.cityName})
+              </button>
+            )}
           </div>
 
           {/* Widget Selection & Ordering */}

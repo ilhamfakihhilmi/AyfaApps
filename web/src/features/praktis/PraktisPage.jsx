@@ -28,6 +28,12 @@ import { requestPushNotificationPermission } from '../../lib/firebase';
 import { formatDate, formatRupiah, todayKey } from '../../lib/format';
 import { consumeSharedReceipt, extractTextWithOCR } from '../../lib/shareTarget';
 import { createSpeechSession } from '../../lib/voiceTx';
+import {
+  clearChatMessages,
+  getFollowUpSuggestions,
+  loadChatMessages,
+  saveChatMessages,
+} from '../../lib/chatStorage';
 import { Badge, Button, Card, EmptyState, Skeleton } from '../../components/UI';
 import { Input, MoneyInput, Select } from '../../components/FormFields';
 import { WARecapPanel } from './WARecapPanel';
@@ -64,13 +70,8 @@ export function PraktisPage() {
     enabled: Boolean(familyId),
   });
 
-  // --- AI Chat ---
-  const [messages, setMessages] = useState([
-    {
-      role: 'assistant',
-      text: 'Halo! Tanyakan ringkasan seperti "berapa uang bebas bulan ini?" atau tulis transaksi seperti "beli kopi 45rb gopay". Semua draf wajib kamu konfirmasi dulu sebelum disimpan.',
-    },
-  ]);
+  // --- AI Chat (Persisted per family + user) ---
+  const [messages, setMessages] = useState(() => loadChatMessages(familyId, user?.uid));
   const [chatInput, setChatInput] = useState('');
   const [chatBusy, setChatBusy] = useState(false);
   const [aiDraft, setAiDraft] = useState(null);
@@ -79,6 +80,30 @@ export function PraktisPage() {
   const [chatListening, setChatListening] = useState(false);
   const chatSpeechRef = useRef(null);
   const autoPromptSentRef = useRef('');
+  const chatEndRef = useRef(null);
+  const chatIdentityRef = useRef(`${familyId}:${user?.uid || ''}`);
+
+  useEffect(() => {
+    const id = `${familyId}:${user?.uid || ''}`;
+    if (chatIdentityRef.current !== id) {
+      chatIdentityRef.current = id;
+      setMessages(loadChatMessages(familyId, user?.uid));
+    }
+  }, [familyId, user?.uid]);
+
+  useEffect(() => {
+    saveChatMessages(familyId, user?.uid, messages);
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages, chatBusy, familyId, user?.uid]);
+
+  const handleResetChat = () => {
+    setMessages(clearChatMessages(familyId, user?.uid));
+    setAiDraft(null);
+    setChatInput('');
+    toast('Riwayat obrolan dibersihkan.', 'info');
+  };
+
+  const followUpSuggestions = getFollowUpSuggestions(messages);
 
   const looksLikeWARecap = (() => {
     const lines = chatInput.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -489,6 +514,21 @@ export function PraktisPage() {
             />
           ) : (
             <>
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                  Riwayat obrolan tersimpan di perangkat
+                </span>
+                {messages.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleResetChat}
+                    className="text-[10px] font-bold text-coral hover:underline flex items-center gap-1"
+                  >
+                    <RotateCcw className="w-3 h-3" /> Obrolan Baru
+                  </button>
+                )}
+              </div>
+
               <Card className="p-4 space-y-3 max-h-[380px] overflow-y-auto">
                 {messages.map((m, idx) => (
                   <div key={idx} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
@@ -512,7 +552,36 @@ export function PraktisPage() {
                     </div>
                   </div>
                 ))}
+                {chatBusy && (
+                  <div className="flex justify-start">
+                    <div className="rounded-2xl px-3.5 py-2.5 bg-cream dark:bg-dark-bg border border-slate-200/60 dark:border-dark-border text-[11px] font-semibold text-teal-deep dark:text-teal-300 flex items-center gap-2">
+                      <span>Asisten AI sedang menganalisis</span>
+                      <span className="inline-flex gap-1" aria-hidden="true">
+                        <span className="ayfa-dot-wave" />
+                        <span className="ayfa-dot-wave" />
+                        <span className="ayfa-dot-wave" />
+                      </span>
+                    </div>
+                  </div>
+                )}
+                <div ref={chatEndRef} />
               </Card>
+
+              {/* Follow-up Suggestion Chips */}
+              {!chatBusy && followUpSuggestions.length > 0 && (
+                <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                  {followUpSuggestions.map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => submitChatText(chip)}
+                      className="whitespace-nowrap shrink-0 min-h-[34px] px-3 rounded-full bg-white dark:bg-dark-card border border-teal-deep/25 text-[11px] font-semibold text-teal-deep dark:text-teal-200 hover:bg-teal-soft/50 transition-colors"
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {looksLikeWARecap && (
                 <Card className="p-3 border-coral/50 bg-coral-soft/45 dark:bg-coral/15 flex items-center justify-between gap-2">

@@ -1,4 +1,4 @@
-import { Component, StrictMode, useEffect, useState } from 'react';
+import { Component, StrictMode, Suspense, lazy, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -6,18 +6,20 @@ import { AppProvider, useApp } from './app/AppContext';
 import { AppShell } from './app/AppShell';
 import { OnboardingPage } from './features/onboarding/OnboardingPage';
 import { BerandaPage } from './features/beranda/BerandaPage';
-import { KeuanganPage } from './features/keuangan/KeuanganPage';
-import { GoalPage } from './features/goal/GoalPage';
-import { KalenderPage } from './features/kalender/KalenderPage';
-import { MaintenancePage } from './features/maintenance/MaintenancePage';
-import { BerduaPage } from './features/berdua/BerduaPage';
-import { PraktisPage } from './features/praktis/PraktisPage';
-import { SiKecilPage } from './features/sikecil/SiKecilPage';
-import { IbadahPage } from './features/ibadah/IbadahPage';
+import { PageSkeleton } from './components/UI';
 import { SplashLoader } from './components/SplashLoader';
 import { GlobalActivityLoader } from './components/GlobalActivityLoader';
 import { UpdateBanner } from './components/UpdateBanner';
 import './index.css';
+
+const KeuanganPage = lazy(() => import('./features/keuangan/KeuanganPage').then((m) => ({ default: m.KeuanganPage })));
+const GoalPage = lazy(() => import('./features/goal/GoalPage').then((m) => ({ default: m.GoalPage })));
+const KalenderPage = lazy(() => import('./features/kalender/KalenderPage').then((m) => ({ default: m.KalenderPage })));
+const MaintenancePage = lazy(() => import('./features/maintenance/MaintenancePage').then((m) => ({ default: m.MaintenancePage })));
+const BerduaPage = lazy(() => import('./features/berdua/BerduaPage').then((m) => ({ default: m.BerduaPage })));
+const PraktisPage = lazy(() => import('./features/praktis/PraktisPage').then((m) => ({ default: m.PraktisPage })));
+const SiKecilPage = lazy(() => import('./features/sikecil/SiKecilPage').then((m) => ({ default: m.SiKecilPage })));
+const IbadahPage = lazy(() => import('./features/ibadah/IbadahPage').then((m) => ({ default: m.IbadahPage })));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -49,21 +51,23 @@ function ProtectedRoutes() {
             <Route path="*" element={<OnboardingPage />} />
           </Routes>
         ) : (
-          <Routes>
-            <Route element={<AppShell />}>
-              <Route path="/" element={<BerandaPage />} />
-              <Route path="/keuangan" element={<KeuanganPage />} />
-              <Route path="/goal" element={<GoalPage />} />
-              <Route path="/kalender" element={<KalenderPage />} />
-              <Route path="/maintenance" element={<MaintenancePage />} />
-              <Route path="/berdua" element={<BerduaPage />} />
-              <Route path="/si-kecil" element={<SiKecilPage />} />
-              <Route path="/ibadah" element={<IbadahPage />} />
-              <Route path="/praktis" element={<PraktisPage />} />
-              <Route path="/onboarding" element={<OnboardingPage />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Route>
-          </Routes>
+          <Suspense fallback={<PageSkeleton />}>
+            <Routes>
+              <Route element={<AppShell />}>
+                <Route path="/" element={<BerandaPage />} />
+                <Route path="/keuangan" element={<KeuanganPage />} />
+                <Route path="/goal" element={<GoalPage />} />
+                <Route path="/kalender" element={<KalenderPage />} />
+                <Route path="/maintenance" element={<MaintenancePage />} />
+                <Route path="/berdua" element={<BerduaPage />} />
+                <Route path="/si-kecil" element={<SiKecilPage />} />
+                <Route path="/ibadah" element={<IbadahPage />} />
+                <Route path="/praktis" element={<PraktisPage />} />
+                <Route path="/onboarding" element={<OnboardingPage />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Route>
+            </Routes>
+          </Suspense>
         )
       )}
       <GlobalActivityLoader />
