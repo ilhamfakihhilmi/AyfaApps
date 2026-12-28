@@ -1,4 +1,5 @@
 import { todayKey } from './format';
+import { isMediaRecorderSupported, pickAudioRecorderMimeType } from './voiceAssist';
 
 export function isSpeechRecognitionSupported() {
   return typeof window !== 'undefined' && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
@@ -14,7 +15,7 @@ const ERROR_MESSAGES = {
 
 export function createSpeechSession({ lang = 'id-ID', onInterim, onFinal, onError, onEnd } = {}) {
   if (!isSpeechRecognitionSupported()) {
-    onError?.('Browser ini belum mendukung perekaman suara langsung. Gunakan tombol mikrofon pada keyboard HP Anda.');
+    onError?.('Browser ini belum mendukung perekaman suara langsung. Gunakan tombol mikrofon pada keyboard HP Anda.', 'unsupported');
     return null;
   }
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -25,6 +26,7 @@ export function createSpeechSession({ lang = 'id-ID', onInterim, onFinal, onErro
   rec.maxAlternatives = 1;
 
   let finalText = '';
+  let errorEmitted = false;
 
   rec.onresult = (event) => {
     let interim = '';
@@ -42,8 +44,9 @@ export function createSpeechSession({ lang = 'id-ID', onInterim, onFinal, onErro
 
   rec.onerror = (event) => {
     const code = event?.error || '';
-    if (code === 'aborted') return;
-    onError?.(ERROR_MESSAGES[code] || `Gagal mengenali suara (${code || 'unknown'}).`);
+    if (code === 'aborted' || errorEmitted) return;
+    errorEmitted = true;
+    onError?.(ERROR_MESSAGES[code] || `Gagal mengenali suara (${code || 'unknown'}).`, code || 'unknown');
   };
 
   rec.onend = () => {
@@ -70,6 +73,142 @@ export function createSpeechSession({ lang = 'id-ID', onInterim, onFinal, onErro
       }
     },
   };
+}
+
+export function createAudioRecordSession({
+  maxDurationMs = 30000,
+  onStart,
+  onTick,
+  onAudioReady,
+  onError,
+  onEnd,
+} = {}) {
+  if (!isMediaRecorderSupported()) {
+    onError?.('Browser ini belum mendukung perekaman audio langsung.', 'unsupported');
+    return null;
+  }
+
+  let stream = null;
+  let recorder = null;
+  let chunks = [];
+  let aborted = false;
+  let finished = false;
+  let tickTimer = null;
+  let maxTimer = null;
+  let startedAt = 0;
+
+  const cleanup = () => {
+    if (tickTimer) {
+      clearInterval(tickTimer);
+      tickTimer = null;
+    }
+    if (maxTimer) {
+      clearTimeout(maxTimer);
+      maxTimer = null;
+    }
+    if (stream) {
+      try {
+        stream.getTracks().forEach((t) => t.stop());
+      } catch {
+        // ignore
+      }
+      stream = null;
+    }
+  };
+
+  const finishOnce = () => {
+    if (finished) return;
+    finished = true;
+    cleanup();
+    onEnd?.();
+  };
+
+  const start = async () => {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (aborted) {
+        finishOnce();
+        return;
+      }
+      const mimeType = pickAudioRecorderMimeType();
+      recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      chunks = [];
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunks.push(e.data);
+      };
+
+      recorder.onerror = () => {
+        if (aborted) return;
+        aborted = true;
+        onError?.('Gagal merekam audio. Coba ulangi lagi.', 'record-failed');
+        finishOnce();
+      };
+
+      recorder.onstop = () => {
+        const finalMime = recorder?.mimeType || mimeType || 'audio/webm';
+        const blob = new Blob(chunks, { type: finalMime });
+        cleanup();
+        if (!aborted && blob.size > 0) {
+          onAudioReady?.(blob, finalMime);
+        }
+        finishOnce();
+      };
+
+      recorder.start();
+      startedAt = Date.now();
+      onStart?.();
+      onTick?.(0);
+      tickTimer = setInterval(() => {
+        const secs = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+        onTick?.(secs);
+      }, 500);
+      maxTimer = setTimeout(() => {
+        stop();
+      }, maxDurationMs);
+    } catch (err) {
+      if (aborted) {
+        finishOnce();
+        return;
+      }
+      const name = String(err?.name || '');
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+        onError?.('Izin mikrofon ditolak. Izinkan mikrofon untuk merekam suara.', 'mic-denied');
+      } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        onError?.('Mikrofon tidak ditemukan pada perangkat ini.', 'audio-capture');
+      } else {
+        onError?.('Gagal membuka mikrofon. Coba lagi.', 'record-failed');
+      }
+      finishOnce();
+    }
+  };
+
+  const stop = () => {
+    if (recorder && recorder.state !== 'inactive') {
+      try {
+        recorder.stop();
+        return;
+      } catch {
+        // fall through to cleanup
+      }
+    }
+    finishOnce();
+  };
+
+  const abort = () => {
+    aborted = true;
+    if (recorder && recorder.state !== 'inactive') {
+      try {
+        recorder.stop();
+        return;
+      } catch {
+        // fall through to cleanup
+      }
+    }
+    finishOnce();
+  };
+
+  return { start, stop, abort };
 }
 
 const WORD_NUMS = {

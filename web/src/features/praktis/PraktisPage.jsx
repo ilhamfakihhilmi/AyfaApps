@@ -29,7 +29,8 @@ import { api } from '../../lib/api';
 import { requestPushNotificationPermission } from '../../lib/firebase';
 import { currentMonthKey, formatDate, formatMonthLabel, formatRupiah, todayKey } from '../../lib/format';
 import { consumeSharedReceipt, extractTextWithOCR } from '../../lib/shareTarget';
-import { createSpeechSession } from '../../lib/voiceTx';
+import { useSmartVoice } from '../../hooks/useSmartVoice';
+import { VoiceAssistPanel } from '../../components/VoiceAssistPanel';
 import {
   clearChatMessages,
   getFollowUpSuggestions,
@@ -56,7 +57,7 @@ export function PraktisPage() {
   const [params, setParams] = useSearchParams();
   const initial = TABS.some((t) => t.id === params.get('tab')) ? params.get('tab') : 'ai';
   const [active, setActive] = useState(initial);
-  const { family, familyId, user, aiVisionEnabled, geminiModel, theme, toggleTheme, simpleMode, toggleSimpleMode, refreshMe, setAccountSheetOpen, logout, toast } = useApp();
+  const { family, familyId, user, isOnline, aiVisionEnabled, geminiModel, theme, toggleTheme, simpleMode, toggleSimpleMode, refreshMe, setAccountSheetOpen, logout, toast } = useApp();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
@@ -79,8 +80,6 @@ export function PraktisPage() {
   const [aiDraft, setAiDraft] = useState(null);
   const [aiSubTab, setAiSubTab] = useState(() => (params.get('mode') === 'wa' ? 'wa' : 'chat'));
   const [waPrefill, setWaPrefill] = useState('');
-  const [chatListening, setChatListening] = useState(false);
-  const chatSpeechRef = useRef(null);
   const autoPromptSentRef = useRef('');
   const chatEndRef = useRef(null);
   const chatIdentityRef = useRef(`${familyId}:${user?.uid || ''}`);
@@ -162,33 +161,21 @@ export function PraktisPage() {
     }
   }, [params, setParams, familyId, submitChatText]);
 
+  const chatVoice = useSmartVoice({
+    familyId,
+    isOnline,
+    onInterim: (txt) => setChatInput(txt),
+    onTranscript: (txt) => setChatInput(txt),
+    toast,
+  });
+  const chatListening = chatVoice.isActive;
+
   const toggleChatVoice = () => {
     if (chatListening) {
-      chatSpeechRef.current?.stop();
+      chatVoice.stop();
       return;
     }
-    const session = createSpeechSession({
-      lang: 'id-ID',
-      onInterim: (txt) => setChatInput(txt),
-      onFinal: (txt) => setChatInput(txt),
-      onError: (msg) => {
-        toast(msg, 'error');
-        setChatListening(false);
-      },
-      onEnd: () => {
-        setChatListening(false);
-        chatSpeechRef.current = null;
-      },
-    });
-    if (!session) return;
-    chatSpeechRef.current = session;
-    try {
-      session.start();
-      setChatListening(true);
-    } catch {
-      setChatListening(false);
-      toast('Gagal memulai mikrofon.', 'error');
-    }
+    chatVoice.requestStart();
   };
 
   const sendChat = async (e) => {
@@ -642,6 +629,14 @@ export function PraktisPage() {
                     </Button>
                   </div>
                 </Card>
+              )}
+
+              {chatVoice.phase !== 'idle' && chatVoice.phase !== 'listening' && (
+                <VoiceAssistPanel
+                  voice={chatVoice}
+                  exampleHint='Mis. "beli kopi 45rb gopay" atau "berapa uang bebas bulan ini?"'
+                  compact
+                />
               )}
 
               <form onSubmit={sendChat} className="flex gap-2">

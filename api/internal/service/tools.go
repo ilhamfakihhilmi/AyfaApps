@@ -48,11 +48,12 @@ type ToolsService struct {
 	finance      *FinanceService
 	geminiAPIKey string
 	geminiModel  string
-	waRecapLLM   WARecapLLMFunc
-	receiptLLM   ReceiptLLMFunc
-	voiceLLM     VoiceLLMFunc
-	advisorLLM   AdvisorLLMFunc
-	chatLLM      ChatLLMFunc
+	waRecapLLM         WARecapLLMFunc
+	receiptLLM         ReceiptLLMFunc
+	voiceLLM           VoiceLLMFunc
+	audioTranscribeLLM AudioTranscribeLLMFunc
+	advisorLLM         AdvisorLLMFunc
+	chatLLM            ChatLLMFunc
 	advisorMu    sync.RWMutex
 	advisorCache map[string]cachedAIAdvice
 }
@@ -126,6 +127,10 @@ func (s *ToolsService) SetReceiptLLM(fn ReceiptLLMFunc) {
 
 func (s *ToolsService) SetVoiceLLM(fn VoiceLLMFunc) {
 	s.voiceLLM = fn
+}
+
+func (s *ToolsService) SetAudioTranscribeLLM(fn AudioTranscribeLLMFunc) {
+	s.audioTranscribeLLM = fn
 }
 
 func (s *ToolsService) HasVisionAI() bool {

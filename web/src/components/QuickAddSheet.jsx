@@ -22,7 +22,9 @@ import { Input, MoneyInput, Select, Textarea } from './FormFields';
 import { Button } from './UI';
 import { api } from '../lib/api';
 import { enqueueOfflineTx, generateClientTxId } from '../lib/offlineQueue';
-import { createSpeechSession, isSpeechRecognitionSupported, parseVoiceAutoLocal } from '../lib/voiceTx';
+import { parseVoiceAutoLocal } from '../lib/voiceTx';
+import { useSmartVoice } from '../hooks/useSmartVoice';
+import { VoiceAssistPanel } from './VoiceAssistPanel';
 import { extractLearnKeywordClient, suggestCategoryFromNote } from '../lib/txCategories';
 import { todayKey } from '../lib/format';
 import { useApp } from '../app/AppContext';
@@ -123,8 +125,6 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
-  const speechSupported = isSpeechRecognitionSupported();
-  const speechRef = useRef(null);
   const autoVoiceStartedRef = useRef(false);
 
   const [destMode, setDestMode] = useState('transaction'); // transaction | calendar | maintenance
@@ -132,11 +132,9 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
   const [maintSub, setMaintSub] = useState('servis'); // servis | rumah
 
   const [voiceOpen, setVoiceOpen] = useState(false);
-  const [listening, setListening] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [voiceText, setVoiceText] = useState('');
   const [voiceApplied, setVoiceApplied] = useState('');
-  const [manualVoiceText, setManualVoiceText] = useState('');
   const [aiResult, setAiResult] = useState(null);
 
   const [evForm, setEvForm] = useState(emptyEvForm);
@@ -211,12 +209,6 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
       }
     }
   }, [open, manualCategoryPicked, txType, currentNote, categoryRules, currentCategory, setValue]);
-
-  const stopSpeech = useCallback(() => {
-    speechRef.current?.abort();
-    speechRef.current = null;
-    setListening(false);
-  }, []);
 
   const applyDraftToForm = useCallback(
     (draft, transcript) => {
@@ -396,51 +388,41 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
     [applyParsedVoiceResult, familyId, isOnline, user?.displayName, vehicles, wallets]
   );
 
+  const smartVoice = useSmartVoice({
+    familyId,
+    isOnline,
+    onInterim: (txt) => setVoiceText(txt),
+    onTranscript: (txt) => {
+      setVoiceText(txt);
+      processVoiceTranscript(txt);
+    },
+    toast,
+  });
+  const listening = smartVoice.isListening;
+  const recording = smartVoice.isRecording;
+  const voiceSpecialPhase =
+    smartVoice.phase === 'preprompt' ||
+    smartVoice.phase === 'recording' ||
+    smartVoice.phase === 'transcribing' ||
+    smartVoice.phase === 'fallback-choice' ||
+    smartVoice.phase === 'blocked';
+
   const startListening = useCallback(() => {
     setVoiceOpen(true);
     setVoiceApplied('');
     setVoiceText('');
     setAiResult(null);
-    if (!speechSupported) {
-      return;
-    }
-    stopSpeech();
-    const session = createSpeechSession({
-      lang: 'id-ID',
-      onInterim: (txt) => setVoiceText(txt),
-      onFinal: (txt) => {
-        setVoiceText(txt);
-        processVoiceTranscript(txt);
-      },
-      onError: (msg) => {
-        toast(msg, 'error');
-        setListening(false);
-      },
-      onEnd: () => {
-        setListening(false);
-        speechRef.current = null;
-      },
-    });
-    if (!session) return;
-    speechRef.current = session;
-    try {
-      session.start();
-      setListening(true);
-    } catch {
-      setListening(false);
-      toast('Gagal memulai mikrofon. Coba tekan Suara lagi.', 'error');
-    }
-  }, [processVoiceTranscript, speechSupported, stopSpeech, toast]);
+    smartVoice.requestStart();
+  }, [smartVoice.requestStart]);
 
   // Reset voice state on close & trigger autoVoice once per open
   useEffect(() => {
     if (!open) {
-      stopSpeech();
+      smartVoice.cancel();
       autoVoiceStartedRef.current = false;
       setVoiceOpen(false);
       setVoiceText('');
       setVoiceApplied('');
-      setManualVoiceText('');
       setAiResult(null);
       setDestMode('transaction');
       setAlsoRecordFinance(false);
@@ -456,9 +438,9 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
       return () => clearTimeout(timer);
     }
     return undefined;
-  }, [open, autoVoice, startListening, stopSpeech]);
+  }, [open, autoVoice, startListening, smartVoice.cancel]);
 
-  useEffect(() => () => stopSpeech(), [stopSpeech]);
+  useEffect(() => () => smartVoice.cancel(), [smartVoice.cancel]);
 
   useEffect(() => {
     if (!open || wallets.length === 0) return;
@@ -524,7 +506,7 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
   };
 
   const onSubmit = async (vals) => {
-    stopSpeech();
+    smartVoice.cancel();
     const payload = {
       type: vals.type,
       book: vals.type === 'transfer' ? 'keluarga' : vals.book,
@@ -678,15 +660,15 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
       <div className="grid grid-cols-3 gap-2 mb-3">
         <button
           type="button"
-          onClick={() => (listening ? speechRef.current?.stop() : startListening())}
+          onClick={() => (listening || recording ? smartVoice.stop() : startListening())}
           className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-[11px] font-bold min-h-[44px] transition-all ${
-            listening
+            listening || recording
               ? 'bg-rose-600 text-white animate-pulse'
               : 'bg-teal-deep text-white hover:opacity-95'
           }`}
         >
-          {listening ? <MicOff className="w-4 h-4 shrink-0" /> : <Mic className="w-4 h-4 shrink-0" />}
-          <span className="truncate">{listening ? 'Stop' : 'Suara AI'}</span>
+          {listening || recording ? <MicOff className="w-4 h-4 shrink-0" /> : <Mic className="w-4 h-4 shrink-0" />}
+          <span className="truncate">{listening || recording ? 'Stop' : 'Suara AI'}</span>
         </button>
         <button
           type="button"
@@ -710,8 +692,15 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
         </button>
       </div>
 
-      {/* Interactive Voice Panel with Gemini 2.5 Pro Auto-Detection */}
-      {(voiceOpen || listening || voiceApplied) && (
+      {/* Interactive Voice Panel with Pre-Prompt, Gemini Audio Fallback & Auto-Detection */}
+      {voiceSpecialPhase ? (
+        <div className="mb-3">
+          <VoiceAssistPanel
+            voice={smartVoice}
+            exampleHint='Mis. "servis Avanza 650rb" atau "besok jam 9 imunisasi"'
+          />
+        </div>
+      ) : (voiceOpen || listening || voiceApplied || voiceBusy) && (
         <div
           className={`mb-3 rounded-2xl border p-3 space-y-2 transition-colors ${
             listening
@@ -736,7 +725,7 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
                 </p>
                 <button
                   type="button"
-                  onClick={() => speechRef.current?.stop()}
+                  onClick={() => smartVoice.stop()}
                   className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-rose-600 text-white"
                 >
                   Selesai
@@ -801,27 +790,6 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
                   )}
                 </div>
               )}
-            </div>
-          ) : !speechSupported ? (
-            <div className="space-y-2">
-              <p className="text-[11px] text-slate-700 dark:text-slate-200 leading-snug">
-                Browser ini belum mendukung mikrofon langsung. Gunakan <strong>mikrofon keyboard HP</strong> pada kolom ini:
-              </p>
-              <div className="flex gap-2">
-                <input
-                  value={manualVoiceText}
-                  onChange={(e) => setManualVoiceText(e.target.value)}
-                  placeholder='Mis. "servis Avanza 650rb" atau "besok jam 9 imunisasi"'
-                  className="flex-1 min-h-[40px] px-3 rounded-xl bg-white dark:bg-dark-bg border border-slate-200 dark:border-dark-border text-xs"
-                />
-                <Button
-                  type="button"
-                  onClick={() => processVoiceTranscript(manualVoiceText)}
-                  className="text-xs px-3 min-h-[40px]"
-                >
-                  Analisis
-                </Button>
-              </div>
             </div>
           ) : (
             <div className="flex items-center justify-between gap-2">

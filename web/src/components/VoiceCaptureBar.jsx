@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Loader2, Mic, MicOff, RotateCcw, Sparkles } from 'lucide-react';
-import { createSpeechSession, isSpeechRecognitionSupported } from '../lib/voiceTx';
-import { Button } from './UI';
+import { useApp } from '../app/AppContext';
+import { useSmartVoice } from '../hooks/useSmartVoice';
+import { VoiceAssistPanel } from './VoiceAssistPanel';
 
 function voiceBadgeLabel(aiMeta) {
   if (!aiMeta) return '';
@@ -15,20 +16,11 @@ function voiceBadgeLabel(aiMeta) {
 }
 
 export function VoiceCaptureBar({ open, autoStart = false, exampleHint = '', busy = false, aiMeta = null, onTranscript }) {
-  const speechSupported = isSpeechRecognitionSupported();
-  const speechRef = useRef(null);
+  const { familyId, isOnline, toast } = useApp();
   const startedRef = useRef(false);
 
-  const [listening, setListening] = useState(false);
   const [liveText, setLiveText] = useState('');
   const [appliedText, setAppliedText] = useState('');
-  const [manualText, setManualText] = useState('');
-
-  const stopSpeech = useCallback(() => {
-    speechRef.current?.abort();
-    speechRef.current = null;
-    setListening(false);
-  }, []);
 
   const submitTranscript = useCallback(
     (raw) => {
@@ -41,38 +33,34 @@ export function VoiceCaptureBar({ open, autoStart = false, exampleHint = '', bus
     [onTranscript]
   );
 
+  const voice = useSmartVoice({
+    familyId,
+    isOnline,
+    onInterim: (txt) => setLiveText(txt),
+    onTranscript: submitTranscript,
+    toast,
+  });
+
+  const listening = voice.isListening;
+  const specialPhase =
+    voice.phase === 'preprompt' ||
+    voice.phase === 'recording' ||
+    voice.phase === 'transcribing' ||
+    voice.phase === 'fallback-choice' ||
+    voice.phase === 'blocked';
+
   const startListening = useCallback(() => {
     setAppliedText('');
     setLiveText('');
-    if (!speechSupported) return;
-    stopSpeech();
-    const session = createSpeechSession({
-      lang: 'id-ID',
-      onInterim: (txt) => setLiveText(txt),
-      onFinal: (txt) => submitTranscript(txt),
-      onError: () => setListening(false),
-      onEnd: () => {
-        setListening(false);
-        speechRef.current = null;
-      },
-    });
-    if (!session) return;
-    speechRef.current = session;
-    try {
-      session.start();
-      setListening(true);
-    } catch {
-      setListening(false);
-    }
-  }, [speechSupported, stopSpeech, submitTranscript]);
+    voice.requestStart();
+  }, [voice.requestStart]);
 
   useEffect(() => {
     if (!open) {
-      stopSpeech();
+      voice.cancel();
       startedRef.current = false;
       setLiveText('');
       setAppliedText('');
-      setManualText('');
       return undefined;
     }
     if (autoStart && !startedRef.current) {
@@ -81,27 +69,14 @@ export function VoiceCaptureBar({ open, autoStart = false, exampleHint = '', bus
       return () => clearTimeout(t);
     }
     return undefined;
-  }, [open, autoStart, startListening, stopSpeech]);
+  }, [open, autoStart, startListening, voice.cancel]);
 
-  useEffect(() => () => stopSpeech(), [stopSpeech]);
+  useEffect(() => () => voice.cancel(), [voice.cancel]);
 
-  if (!speechSupported) {
+  if (specialPhase) {
     return (
-      <div className="mb-3 rounded-2xl border border-teal-deep/20 bg-teal-soft/60 dark:bg-teal-deep/25 p-3 space-y-2">
-        <p className="text-[11px] text-slate-700 dark:text-slate-200 leading-snug">
-          Gunakan tombol <strong>mikrofon di keyboard HP</strong> pada kolom ini untuk isi otomatis:
-        </p>
-        <div className="flex gap-2">
-          <input
-            value={manualText}
-            onChange={(e) => setManualText(e.target.value)}
-            placeholder={exampleHint || 'Ucapkan / ketik detail...'}
-            className="flex-1 min-h-[40px] px-3 rounded-xl bg-white dark:bg-dark-bg border border-slate-200 dark:border-dark-border text-xs"
-          />
-          <Button type="button" onClick={() => submitTranscript(manualText)} className="text-xs px-3 min-h-[40px]">
-            Isi Form
-          </Button>
-        </div>
+      <div className="mb-3">
+        <VoiceAssistPanel voice={voice} exampleHint={exampleHint} />
       </div>
     );
   }
@@ -131,7 +106,7 @@ export function VoiceCaptureBar({ open, autoStart = false, exampleHint = '', bus
             </p>
             <button
               type="button"
-              onClick={() => speechRef.current?.stop()}
+              onClick={() => voice.stop()}
               className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-rose-600 text-white flex items-center gap-1"
             >
               <MicOff className="w-3 h-3" /> Selesai
