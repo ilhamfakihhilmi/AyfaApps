@@ -16,10 +16,15 @@ import (
 
 // ScheduledDispatch is the payload enqueued to Vercel Queues for exact-second delivery.
 type ScheduledDispatch struct {
-	FamilyID        string `json:"familyId"`
-	ChildID         string `json:"childId"`
-	ReminderID      string `json:"reminderId"`
-	ExpectedVersion int64  `json:"expectedVersion"`
+	Kind            string `json:"kind,omitempty"` // "" (child reminder) | "prayer"
+	FamilyID        string `json:"familyId,omitempty"`
+	ChildID         string `json:"childId,omitempty"`
+	ReminderID      string `json:"reminderId,omitempty"`
+	ExpectedVersion int64  `json:"expectedVersion,omitempty"`
+	UID             string `json:"uid,omitempty"`
+	PrayerKey       string `json:"prayerKey,omitempty"`
+	PrayerKind      string `json:"prayerKind,omitempty"` // "before" | "exact"
+	Date            string `json:"date,omitempty"`
 	IdempotencyKey  string `json:"idempotencyKey"`
 	TriggerAt       string `json:"triggerAt"`
 }
@@ -78,6 +83,13 @@ func (q *HTTPQueueScheduler) ScheduleReminder(ctx context.Context, task Schedule
 
 func (s *NotificationService) SetScheduler(scheduler ReminderScheduler) {
 	s.scheduler = scheduler
+}
+
+func (s *NotificationService) ScheduleCustomDispatch(ctx context.Context, task ScheduledDispatch) error {
+	if s.scheduler == nil || strings.TrimSpace(task.TriggerAt) == "" {
+		return nil
+	}
+	return s.scheduler.ScheduleReminder(ctx, task)
 }
 
 func (s *NotificationService) scheduleReminder(ctx context.Context, rem *domain.ChildReminder) {

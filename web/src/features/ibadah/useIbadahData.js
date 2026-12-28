@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApp } from '../../app/AppContext';
 import { api } from '../../lib/api';
@@ -17,6 +17,7 @@ export function useIbadahData({ syncTimers = false } = {}) {
   const queryClient = useQueryClient();
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [syncMeta, setSyncMeta] = useState(null);
+  const lastEvalKeyRef = useRef('');
 
   const { data: prefsData, isLoading: loadingPrefs } = useQuery({
     queryKey: ['ibadahPrefs', user?.uid || 'anon'],
@@ -79,16 +80,23 @@ export function useIbadahData({ syncTimers = false } = {}) {
     runSync();
     const stopResume = NotificationService.registerResumeListener(runSync);
 
-    // Prevent duplicate FCM push when native Capacitor local notifications are active
+  // Prevent duplicate FCM push when native Capacitor local notifications are active;
+    // otherwise ask the server to enqueue exact-second Vercel Queue prayer jobs for the next 24h.
     if (user && NotificationService.shouldSuppressServerPush() && !prefs.nativeLocalActive) {
       api.put('/me/ibadah/prefs', { nativeLocalActive: true }).catch(() => {});
+    } else if (user && !NotificationService.shouldSuppressServerPush() && prefs.pushEnabled) {
+      const evalKey = `${user.uid}:${locKey}:${prefs.updatedAt || ''}:${prefs.pushEnabled}`;
+      if (lastEvalKeyRef.current !== evalKey) {
+        lastEvalKeyRef.current = evalKey;
+        api.post('/me/ibadah/evaluate', {}).catch(() => {});
+      }
     }
 
     return () => {
       active = false;
       stopResume();
     };
-  }, [syncTimers, days, prefs, toast, user]);
+  }, [syncTimers, days, prefs, toast, user, locKey]);
 
   const info = useMemo(() => getNextPrayerInfo(days, timezone, nowMs), [days, timezone, nowMs]);
 

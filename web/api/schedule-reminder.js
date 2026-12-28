@@ -26,10 +26,65 @@ export async function POST(request) {
     return Response.json({ ok: false, error: 'Invalid JSON body' }, { status: 400 });
   }
 
+  const kind = String(body?.kind || '').trim();
+  const triggerAt = String(body?.triggerAt || '').trim();
+
+  if (kind === 'prayer') {
+    const uid = String(body?.uid || '').trim();
+    const prayerKey = String(body?.prayerKey || '').trim();
+    const prayerKind = String(body?.prayerKind || '').trim();
+    const date = String(body?.date || '').trim();
+    const idempotencyKey = String(body?.idempotencyKey || `prayer:${uid}:${date}:${prayerKey}:${prayerKind}:${triggerAt}`).trim();
+
+    if (!uid || !prayerKey || !prayerKind || !date || !triggerAt) {
+      return Response.json(
+        { ok: false, error: 'uid, prayerKey, prayerKind, date, and triggerAt are required' },
+        { status: 400 }
+      );
+    }
+
+    const triggerMs = Date.parse(triggerAt);
+    if (Number.isNaN(triggerMs)) {
+      return Response.json({ ok: false, error: 'Invalid triggerAt timestamp' }, { status: 400 });
+    }
+
+    const rawDelay = Math.ceil((triggerMs - Date.now()) / 1000);
+    const delaySeconds = Math.max(0, Math.min(rawDelay, MAX_HOP_SECONDS));
+    const retentionSeconds = Math.min(MAX_RETENTION_SECONDS, Math.max(3600, delaySeconds + 86400));
+    const dedupeKey = `prayer:${uid}:${date}:${prayerKey}:${prayerKind}:${triggerAt}:h0`;
+
+    try {
+      const { messageId } = await send(
+        'ayfa-reminders',
+        {
+          kind: 'prayer',
+          uid,
+          prayerKey,
+          prayerKind,
+          date,
+          idempotencyKey,
+          triggerAt,
+          hop: 0,
+        },
+        {
+          delaySeconds,
+          retentionSeconds,
+          idempotencyKey: dedupeKey,
+        }
+      );
+      return Response.json({ ok: true, messageId, delaySeconds });
+    } catch (err) {
+      console.error('[schedule-reminder] prayer enqueue failed', err);
+      return Response.json(
+        { ok: false, error: err?.message || 'Failed to enqueue prayer notification' },
+        { status: 500 }
+      );
+    }
+  }
+
   const familyId = String(body?.familyId || '').trim();
   const childId = String(body?.childId || '').trim();
   const reminderId = String(body?.reminderId || '').trim();
-  const triggerAt = String(body?.triggerAt || '').trim();
   const expectedVersion = Number(body?.expectedVersion || 0);
   const idempotencyKey = String(body?.idempotencyKey || `${reminderId}:${triggerAt}`).trim();
 

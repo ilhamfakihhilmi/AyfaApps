@@ -10,16 +10,27 @@ function sleep(ms) {
 export const POST = handleCallback(
   async (message, metadata) => {
     const {
+      kind = '',
       familyId,
       childId,
       reminderId,
       expectedVersion = 0,
+      uid,
+      prayerKey,
+      prayerKind,
+      date,
       idempotencyKey,
       triggerAt,
       hop = 0,
     } = message || {};
 
-    if (!familyId || !childId || !reminderId) {
+    const isPrayer = kind === 'prayer';
+    if (isPrayer) {
+      if (!uid || !prayerKey || !prayerKind || !date) {
+        console.warn('[dispatch-reminder] missing prayer fields', { messageId: metadata?.messageId });
+        return;
+      }
+    } else if (!familyId || !childId || !reminderId) {
       console.warn('[dispatch-reminder] missing required fields', { messageId: metadata?.messageId });
       return;
     }
@@ -32,25 +43,22 @@ export const POST = handleCallback(
       const nextHop = Number(hop || 0) + 1;
       const delaySeconds = Math.min(remainingSec, MAX_HOP_SECONDS);
       const retentionSeconds = Math.min(MAX_RETENTION_SECONDS, Math.max(3600, delaySeconds + 86400));
-      const dedupeKey = `${familyId}:${reminderId}:v${expectedVersion}:${triggerAt}:h${nextHop}`;
+      const dedupeKey = isPrayer
+        ? `prayer:${uid}:${date}:${prayerKey}:${prayerKind}:${triggerAt}:h${nextHop}`
+        : `${familyId}:${reminderId}:v${expectedVersion}:${triggerAt}:h${nextHop}`;
+      const payload = isPrayer
+        ? { kind: 'prayer', uid, prayerKey, prayerKind, date, idempotencyKey, triggerAt, hop: nextHop }
+        : { familyId, childId, reminderId, expectedVersion, idempotencyKey, triggerAt, hop: nextHop };
       await send(
         'ayfa-reminders',
-        {
-          familyId,
-          childId,
-          reminderId,
-          expectedVersion,
-          idempotencyKey,
-          triggerAt,
-          hop: nextHop,
-        },
+        payload,
         {
           delaySeconds,
           retentionSeconds,
           idempotencyKey: dedupeKey,
         }
       );
-      console.log('[dispatch-reminder] re-enqueued next hop', { reminderId, nextHop, delaySeconds });
+      console.log('[dispatch-reminder] re-enqueued next hop', { isPrayer, reminderId, prayerKey, nextHop, delaySeconds });
       return;
     }
 
@@ -65,19 +73,30 @@ export const POST = handleCallback(
       throw new Error('CLOUD_TASKS_SECRET is not configured');
     }
 
+    const dispatchBody = isPrayer
+      ? {
+          kind: 'prayer',
+          uid,
+          prayerKey,
+          prayerKind,
+          date,
+          idempotencyKey: idempotencyKey || `prayer:${uid}:${date}:${prayerKey}:${prayerKind}:${triggerAt}`,
+        }
+      : {
+          familyId,
+          childId,
+          reminderId,
+          expectedVersion: Number(expectedVersion || 0),
+          idempotencyKey: idempotencyKey || `${reminderId}:${triggerAt}`,
+        };
+
     const res = await fetch(`${apiBase}/internal/notifications/dispatch`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-Ayfa-Task-Secret': taskSecret,
       },
-      body: JSON.stringify({
-        familyId,
-        childId,
-        reminderId,
-        expectedVersion: Number(expectedVersion || 0),
-        idempotencyKey: idempotencyKey || `${reminderId}:${triggerAt}`,
-      }),
+      body: JSON.stringify(dispatchBody),
     });
 
     const text = await res.text();

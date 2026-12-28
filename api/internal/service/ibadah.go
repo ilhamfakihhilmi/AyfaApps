@@ -749,6 +749,15 @@ func (s *IbadahService) UpdatePrayerPreferences(ctx context.Context, uid string,
 	if err := s.store.SaveNotificationPrefs(ctx, uid, nPrefs); err != nil {
 		return nil, err
 	}
+	if p.PushEnabled && !p.NativeLocalActive {
+		cityID := p.CityID
+		if p.LocationMode == "gps" {
+			cityID = ""
+		}
+		if sched, sErr := s.GetSchedule30Days(ctx, cityID, p.CityName, p.Latitude, p.Longitude, p.Timezone); sErr == nil && sched != nil {
+			s.ScheduleUpcomingPrayerDispatches(ctx, uid, p, sched, time.Now())
+		}
+	}
 	return p, nil
 }
 
@@ -769,6 +778,227 @@ func prayerTimeForKey(day domain.PrayerDaySchedule, key string) string {
 	default:
 		return ""
 	}
+}
+
+func (s *IbadahService) sendPrayerCandidate(
+	ctx context.Context,
+	uid, dayDate, key, label, hhmm, cityName string,
+	setting domain.PrayerSettingItem,
+	candKind, title, body string,
+	now time.Time,
+	seenDedupe map[string]bool,
+) bool {
+	dk := fmt.Sprintf("prayer:%s:%s:%s", dayDate, key, candKind)
+	if seenDedupe[dk] {
+		return false
+	}
+	isSubuh := key == "subuh"
+	playAdzan := candKind == "exact" && setting.Mode == "adzan"
+	openPath := "/ibadah"
+	if playAdzan {
+		openPath = fmt.Sprintf("/ibadah?playAdzan=1&prayer=%s&subuh=%t", key, isSubuh)
+	}
+	n := &domain.InAppNotification{
+		ID:            "ntf-" + uuid.NewString()[:8],
+		UID:           uid,
+		Category:      "prayer",
+		Title:         title,
+		Body:          body,
+		SafeLockTitle: title,
+		SafeLockBody:  body,
+		Important:     playAdzan,
+		ActionType:    "none",
+		Status:        "unread",
+		DedupeKey:     dk,
+		EventCount:    1,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+	_ = s.store.SaveNotification(ctx, uid, n)
+	seenDedupe[dk] = true
+
+	s.notif.sendPushToUser(ctx, uid, title, body, map[string]string{
+		"notifId":     n.ID,
+		"openPath":    openPath,
+		"category":    "prayer",
+		"prayerKey":   key,
+		"prayerLabel": label,
+		"prayerDate":  dayDate,
+		"kind":        candKind,
+		"mode":        setting.Mode,
+		"playAdzan":   strconv.FormatBool(playAdzan),
+		"isSubuh":     strconv.FormatBool(isSubuh),
+		"dedupeKey":   dk,
+		"important":   strconv.FormatBool(playAdzan),
+	})
+	return true
+}
+
+func (s *IbadahService) ScheduleUpcomingPrayerDispatches(
+	ctx context.Context,
+	uid string,
+	pPrefs *domain.PrayerPreferences,
+	sched *domain.PrayerScheduleResponse,
+	now time.Time,
+) int {
+	if s.notif == nil || s.notif.scheduler == nil || pPrefs == nil || !pPrefs.PushEnabled || pPrefs.NativeLocalActive || sched == nil {
+		return 0
+	}
+	loc := jakartaLoc(sched.Timezone)
+	horizon := now.Add(24 * time.Hour)
+	enqueued := 0
+
+	for _, day := range sched.Days {
+		dayDate, err := time.ParseInLocation("2006-01-02", day.Date, loc)
+		if err != nil {
+			continue
+		}
+		if dayDate.After(horizon.In(loc).Add(24 * time.Hour)) {
+			break
+		}
+		for _, key := range prayerKeysOrder {
+			setting := pPrefs.Prayers[key]
+			if setting.Mode == "off" {
+				continue
+			}
+			hhmm := prayerTimeForKey(day, key)
+			mins, ok := parseHHMMMinutes(hhmm)
+			if !ok {
+				continue
+			}
+			prayerAt := time.Date(dayDate.Year(), dayDate.Month(), dayDate.Day(), mins/60, mins%60, 0, 0, loc)
+			if setting.BeforeMins > 0 {
+				beforeAt := prayerAt.Add(-time.Duration(setting.BeforeMins) * time.Minute)
+				if beforeAt.After(now) && beforeAt.Before(horizon) {
+					task := ScheduledDispatch{
+						Kind:           "prayer",
+						UID:            uid,
+						PrayerKey:      key,
+						PrayerKind:     "before",
+						Date:           day.Date,
+						IdempotencyKey: fmt.Sprintf("prayer:%s:%s:%s:before:%s", uid, day.Date, key, hhmm),
+						TriggerAt:      beforeAt.UTC().Format(time.RFC3339),
+					}
+					if err := s.notif.ScheduleCustomDispatch(ctx, task); err != nil {
+						log.Printf("[ibadah-sched] enqueue before uid=%s key=%s err=%v", uid, key, err)
+					} else {
+						enqueued++
+					}
+				}
+			}
+			if prayerAt.After(now) && prayerAt.Before(horizon) {
+				task := ScheduledDispatch{
+					Kind:           "prayer",
+					UID:            uid,
+					PrayerKey:      key,
+					PrayerKind:     "exact",
+					Date:           day.Date,
+					IdempotencyKey: fmt.Sprintf("prayer:%s:%s:%s:exact:%s", uid, day.Date, key, hhmm),
+					TriggerAt:      prayerAt.UTC().Format(time.RFC3339),
+				}
+				if err := s.notif.ScheduleCustomDispatch(ctx, task); err != nil {
+					log.Printf("[ibadah-sched] enqueue exact uid=%s key=%s err=%v", uid, key, err)
+				} else {
+					enqueued++
+				}
+			}
+		}
+	}
+	return enqueued
+}
+
+func (s *IbadahService) DispatchScheduledPrayerNotification(
+	ctx context.Context,
+	uid, date, prayerKey, prayerKind string,
+	now time.Time,
+) (int, error) {
+	pPrefs, err := s.GetPrayerPreferences(ctx, uid)
+	if err != nil || !pPrefs.PushEnabled || pPrefs.NativeLocalActive {
+		return 0, err
+	}
+	key := strings.ToLower(strings.TrimSpace(prayerKey))
+	label, ok := prayerLabelsID[key]
+	if !ok {
+		return 0, fmt.Errorf("prayerKey tidak valid: %s", prayerKey)
+	}
+	kind := strings.ToLower(strings.TrimSpace(prayerKind))
+	if kind != "before" && kind != "exact" {
+		return 0, fmt.Errorf("prayerKind tidak valid: %s", prayerKind)
+	}
+	setting := pPrefs.Prayers[key]
+	if setting.Mode == "off" {
+		return 0, nil
+	}
+
+	cityID := pPrefs.CityID
+	if pPrefs.LocationMode == "gps" {
+		cityID = ""
+	}
+	sched, err := s.GetSchedule30Days(ctx, cityID, pPrefs.CityName, pPrefs.Latitude, pPrefs.Longitude, pPrefs.Timezone)
+	if err != nil || sched == nil {
+		return 0, err
+	}
+	var targetDay *domain.PrayerDaySchedule
+	for i := range sched.Days {
+		if sched.Days[i].Date == date {
+			targetDay = &sched.Days[i]
+			break
+		}
+	}
+	if targetDay == nil {
+		return 0, nil
+	}
+	hhmm := prayerTimeForKey(*targetDay, key)
+	mins, ok := parseHHMMMinutes(hhmm)
+	if !ok {
+		return 0, nil
+	}
+	loc := jakartaLoc(sched.Timezone)
+	dayDate, err := time.ParseInLocation("2006-01-02", date, loc)
+	if err != nil {
+		return 0, err
+	}
+	prayerAt := time.Date(dayDate.Year(), dayDate.Month(), dayDate.Day(), mins/60, mins%60, 0, 0, loc)
+
+	var title, body string
+	if kind == "before" {
+		if setting.BeforeMins <= 0 || !now.Before(prayerAt) {
+			return 0, nil
+		}
+		beforeAt := prayerAt.Add(-time.Duration(setting.BeforeMins) * time.Minute)
+		diff := now.Sub(beforeAt)
+		if diff < -15*time.Second || diff > 3*time.Minute {
+			return 0, nil
+		}
+		remMins := int(math.Round(prayerAt.Sub(now).Minutes()))
+		if remMins < 1 {
+			return 0, nil
+		}
+		if remMins > setting.BeforeMins {
+			remMins = setting.BeforeMins
+		}
+		title = fmt.Sprintf("%d Menit Menuju %s (%s)", remMins, label, hhmm)
+		body = fmt.Sprintf("Bersiap untuk sholat %s di %s.", label, sched.CityName)
+	} else {
+		diff := now.Sub(prayerAt)
+		if diff < -15*time.Second || diff > 10*time.Minute {
+			return 0, nil
+		}
+		title = fmt.Sprintf("Waktu Sholat %s • %s", label, hhmm)
+		body = fmt.Sprintf("Saatnya menunaikan sholat %s untuk %s.", label, sched.CityName)
+	}
+
+	existing, _ := s.store.ListNotifications(ctx, uid, 80)
+	seenDedupe := make(map[string]bool, len(existing))
+	for _, ex := range existing {
+		if ex.DedupeKey != "" {
+			seenDedupe[ex.DedupeKey] = true
+		}
+	}
+	if s.sendPrayerCandidate(ctx, uid, date, key, label, hhmm, sched.CityName, setting, kind, title, body, now, seenDedupe) {
+		return 1, nil
+	}
+	return 0, nil
 }
 
 func (s *IbadahService) EvaluateUserPrayerNotifications(ctx context.Context, uid string, now time.Time) (int, error) {
@@ -801,97 +1031,64 @@ func (s *IbadahService) EvaluateUserPrayerNotifications(ctx context.Context, uid
 			break
 		}
 	}
-	if todayDay == nil {
-		return 0, nil
-	}
-
-	existing, _ := s.store.ListNotifications(ctx, uid, 80)
-	seenDedupe := make(map[string]bool, len(existing))
-	for _, ex := range existing {
-		if ex.DedupeKey != "" {
-			seenDedupe[ex.DedupeKey] = true
-		}
-	}
 
 	sent := 0
-	const window = 15 * time.Minute
-	for _, key := range prayerKeysOrder {
-		setting := pPrefs.Prayers[key]
-		if setting.Mode == "off" {
-			continue
-		}
-		hhmm := prayerTimeForKey(*todayDay, key)
-		mins, ok := parseHHMMMinutes(hhmm)
-		if !ok {
-			continue
-		}
-		prayerAt := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), mins/60, mins%60, 0, 0, loc)
-		label := prayerLabelsID[key]
-		isSubuh := key == "subuh"
-
-		type triggerCandidate struct {
-			kind  string
-			at    time.Time
-			title string
-			body  string
-		}
-		cands := []triggerCandidate{
-			{
-				kind:  "exact",
-				at:    prayerAt,
-				title: fmt.Sprintf("Waktu Sholat %s • %s", label, hhmm),
-				body:  fmt.Sprintf("Saatnya menunaikan sholat %s untuk %s.", label, sched.CityName),
-			},
-		}
-		if setting.BeforeMins > 0 {
-			cands = append(cands, triggerCandidate{
-				kind:  "before",
-				at:    prayerAt.Add(-time.Duration(setting.BeforeMins) * time.Minute),
-				title: fmt.Sprintf("%d Menit Menuju %s (%s)", setting.BeforeMins, label, hhmm),
-				body:  fmt.Sprintf("Bersiap untuk sholat %s di %s.", label, sched.CityName),
-			})
+	if todayDay != nil {
+		existing, _ := s.store.ListNotifications(ctx, uid, 80)
+		seenDedupe := make(map[string]bool, len(existing))
+		for _, ex := range existing {
+			if ex.DedupeKey != "" {
+				seenDedupe[ex.DedupeKey] = true
+			}
 		}
 
-		for _, cand := range cands {
-			diff := now.Sub(cand.at)
-			if diff < 0 || diff > window {
+		for _, key := range prayerKeysOrder {
+			setting := pPrefs.Prayers[key]
+			if setting.Mode == "off" {
 				continue
 			}
-			dk := fmt.Sprintf("prayer:%s:%s:%s", todayStr, key, cand.kind)
-			if seenDedupe[dk] {
+			hhmm := prayerTimeForKey(*todayDay, key)
+			mins, ok := parseHHMMMinutes(hhmm)
+			if !ok {
 				continue
 			}
-			n := &domain.InAppNotification{
-				ID:            "ntf-" + uuid.NewString()[:8],
-				UID:           uid,
-				Category:      "prayer",
-				Title:         cand.title,
-				Body:          cand.body,
-				SafeLockTitle: cand.title,
-				SafeLockBody:  cand.body,
-				Important:     cand.kind == "exact" && setting.Mode == "adzan",
-				ActionType:    "none",
-				Status:        "unread",
-				DedupeKey:     dk,
-				EventCount:    1,
-				CreatedAt:     now,
-				UpdatedAt:     now,
-			}
-			_ = s.store.SaveNotification(ctx, uid, n)
-			seenDedupe[dk] = true
+			prayerAt := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), mins/60, mins%60, 0, 0, loc)
+			label := prayerLabelsID[key]
 
-			s.notif.sendPushToUser(ctx, uid, cand.title, cand.body, map[string]string{
-				"notifId":   n.ID,
-				"openPath":  "/ibadah",
-				"category":  "prayer",
-				"prayerKey": key,
-				"kind":      cand.kind,
-				"isSubuh":   strconv.FormatBool(isSubuh),
-				"dedupeKey": dk,
-			})
-			sent++
+			// Exact prayer notification window: -5s to +10m
+			exactDiff := now.Sub(prayerAt)
+			if exactDiff >= -5*time.Second && exactDiff <= 10*time.Minute {
+				title := fmt.Sprintf("Waktu Sholat %s • %s", label, hhmm)
+				body := fmt.Sprintf("Saatnya menunaikan sholat %s untuk %s.", label, sched.CityName)
+				if s.sendPrayerCandidate(ctx, uid, todayStr, key, label, hhmm, sched.CityName, setting, "exact", title, body, now, seenDedupe) {
+					sent++
+				}
+			}
+
+			// Anti-stale "before" notification: NEVER send once prayer time has arrived,
+			// only within [-5s, +3m] of beforeAt, and report accurate remaining minutes.
+			if setting.BeforeMins > 0 && now.Before(prayerAt) {
+				beforeAt := prayerAt.Add(-time.Duration(setting.BeforeMins) * time.Minute)
+				beforeDiff := now.Sub(beforeAt)
+				if beforeDiff >= -5*time.Second && beforeDiff <= 3*time.Minute {
+					remMins := int(math.Round(prayerAt.Sub(now).Minutes()))
+					if remMins >= 1 {
+						if remMins > setting.BeforeMins {
+							remMins = setting.BeforeMins
+						}
+						title := fmt.Sprintf("%d Menit Menuju %s (%s)", remMins, label, hhmm)
+						body := fmt.Sprintf("Bersiap untuk sholat %s di %s.", label, sched.CityName)
+						if s.sendPrayerCandidate(ctx, uid, todayStr, key, label, hhmm, sched.CityName, setting, "before", title, body, now, seenDedupe) {
+							sent++
+						}
+					}
+				}
+			}
 		}
 	}
+
+	// Enqueue exact-second Vercel Queue wakeups for the next 24 hours.
+	s.ScheduleUpcomingPrayerDispatches(ctx, uid, pPrefs, sched, now)
 	return sent, nil
 }
 

@@ -304,10 +304,15 @@ func (h *APIHandler) InternalDispatchNotification(c *gin.Context) {
 		return
 	}
 	var req struct {
+		Kind            string `json:"kind"`
 		FamilyID        string `json:"familyId"`
 		ChildID         string `json:"childId"`
 		ReminderID      string `json:"reminderId"`
 		ExpectedVersion int64  `json:"expectedVersion"`
+		UID             string `json:"uid"`
+		PrayerKey       string `json:"prayerKey"`
+		PrayerKind      string `json:"prayerKind"`
+		Date            string `json:"date"`
 		IdempotencyKey  string `json:"idempotencyKey"`
 		EvaluateAll     bool   `json:"evaluateAll"`
 	}
@@ -316,6 +321,23 @@ func (h *APIHandler) InternalDispatchNotification(c *gin.Context) {
 		return
 	}
 	now := time.Now()
+	if req.Kind == "prayer" {
+		if req.UID == "" || req.PrayerKey == "" || req.PrayerKind == "" || req.Date == "" {
+			Fail(c, http.StatusBadRequest, "INVALID_INPUT", "uid, prayerKey, prayerKind, dan date wajib diisi")
+			return
+		}
+		if h.ibadah == nil {
+			Fail(c, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "Layanan ibadah belum tersedia")
+			return
+		}
+		sent, err := h.ibadah.DispatchScheduledPrayerNotification(c.Request.Context(), req.UID, req.Date, req.PrayerKey, req.PrayerKind, now)
+		if err != nil {
+			Fail(c, http.StatusInternalServerError, "DISPATCH_FAILED", err.Error())
+			return
+		}
+		OK(c, gin.H{"sent": sent})
+		return
+	}
 	if req.EvaluateAll && req.FamilyID != "" {
 		created, err := h.notif.EvaluateFamilyAlerts(c.Request.Context(), req.FamilyID, now)
 		if err != nil {

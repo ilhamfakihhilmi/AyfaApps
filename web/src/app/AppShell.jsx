@@ -25,6 +25,8 @@ import { QuickAddSheet } from '../components/QuickAddSheet';
 import { AccountFamilySheet } from '../components/AccountFamilySheet';
 import { TxConfirmSheet } from '../components/TxConfirmSheet';
 import { AdzanFloatingBanner } from '../components/AdzanFloatingBanner';
+import { attachGlobalAudioUnlockOnce, playAdzan } from '../lib/adzanAudio';
+import { hasPrayerFired, markPrayerFired } from '../lib/notifications/types';
 import { NotificationService } from '../lib/notifications/notificationService';
 import { useIbadahData } from '../features/ibadah/useIbadahData';
 
@@ -74,6 +76,45 @@ export function AppShell() {
       if (path) navigate(path);
     });
   }, [navigate]);
+
+  // Silently prime shared adzan audio element on first interaction & listen to SW push playback messages
+  useEffect(() => {
+    attachGlobalAudioUnlockOnce();
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return undefined;
+    const onSwMessage = (event) => {
+      const msg = event?.data || {};
+      if (msg.type !== 'AYFA_PLAY_ADZAN') return;
+      const dk = msg.dedupeKey || '';
+      if (!msg.fromClick && dk && hasPrayerFired(dk)) return;
+      if (dk) markPrayerFired(dk);
+      playAdzan({
+        isSubuh: Boolean(msg.isSubuh),
+        prayerLabel: msg.prayerLabel || 'Adzan Sholat',
+      });
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
+  }, []);
+
+  // Auto-play adzan when user taps a prayer push notification (?playAdzan=1)
+  useEffect(() => {
+    if (searchParams.get('playAdzan') !== '1') return;
+    const isSubuh = searchParams.get('subuh') === 'true';
+    const prayerKey = searchParams.get('prayer') || 'sholat';
+    const labelMap = {
+      subuh: 'Adzan Subuh',
+      dzuhur: 'Adzan Dzuhur',
+      ashar: 'Adzan Ashar',
+      maghrib: 'Adzan Maghrib',
+      isya: 'Adzan Isya',
+    };
+    playAdzan({ isSubuh, prayerLabel: labelMap[prayerKey] || 'Adzan Sholat' });
+    const next = new URLSearchParams(searchParams);
+    next.delete('playAdzan');
+    next.delete('prayer');
+    next.delete('subuh');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   // Auto-upgrade already-granted phones to a real RFC 8291 Web Push subscription (once per user session)
   useEffect(() => {

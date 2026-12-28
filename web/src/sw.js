@@ -106,15 +106,17 @@ self.addEventListener('push', (event) => {
   const data = payload.data || {};
   const title = payload.notification?.title || payload.title || 'AyFa • Si Kecil';
   const body = payload.notification?.body || payload.body || 'Ada pembaruan baru di ruang keluarga.';
+  const tag = data.dedupeKey || data.reminderId || data.notifId || 'ayfa-sikecil';
+  const isPrayer = data.category === 'prayer';
   const options = {
     body,
     icon: '/icons/icon-192.png',
     badge: '/icons/icon-192.png',
     data,
-    renotify: true,
-    vibrate: [200, 100, 200],
+    renotify: isPrayer ? data.kind === 'exact' : true,
+    vibrate: isPrayer && data.kind === 'exact' ? [300, 120, 300, 120, 300] : [200, 100, 200],
     requireInteraction: data.important === 'true',
-    tag: data.reminderId || data.notifId || 'ayfa-sikecil',
+    tag,
   };
   if (data.actions === 'done,snooze') {
     options.actions = [
@@ -122,7 +124,51 @@ self.addEventListener('push', (event) => {
       { action: 'snooze', title: 'Tunda 15 menit' },
     ];
   }
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(
+    (async () => {
+      if (isPrayer) {
+        try {
+          // Skip if notification with the exact same dedupe tag is already visible.
+          const existing = await self.registration.getNotifications({ tag });
+          if (existing && existing.length > 0) {
+            return;
+          }
+          // When exact prayer arrives, close any lingering "Menuju ..." notification.
+          if (data.kind === 'exact' && data.prayerDate && data.prayerKey) {
+            const staleTag = `prayer:${data.prayerDate}:${data.prayerKey}:before`;
+            const staleList = await self.registration.getNotifications({ tag: staleTag });
+            for (const n of staleList || []) {
+              try {
+                n.close();
+              } catch {
+                // ignore
+              }
+            }
+          }
+          // Trigger live adzan audio in any open AyFa window client.
+          if (data.kind === 'exact' && data.playAdzan === 'true') {
+            const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+            for (const client of clients) {
+              try {
+                client.postMessage({
+                  type: 'AYFA_PLAY_ADZAN',
+                  prayerKey: data.prayerKey || '',
+                  prayerLabel: data.prayerLabel || data.prayerKey || 'Sholat',
+                  isSubuh: data.isSubuh === 'true',
+                  dedupeKey: data.dedupeKey || tag,
+                });
+              } catch {
+                // ignore
+              }
+            }
+          }
+        } catch {
+          // Always proceed to showNotification even if cleanup fails
+        }
+      }
+      await self.registration.showNotification(title, options);
+    })()
+  );
 });
 
 self.addEventListener('notificationclick', (event) => {
@@ -135,11 +181,27 @@ self.addEventListener('notificationclick', (event) => {
     if (event.action) params.set('action', event.action);
     targetUrl = `/si-kecil${params.toString() ? `?${params.toString()}` : ''}`;
   }
+  const shouldPlayAdzan =
+    data.category === 'prayer' && data.kind === 'exact' && data.playAdzan === 'true';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
         if ('focus' in client) {
           client.navigate?.(targetUrl);
+          if (shouldPlayAdzan) {
+            try {
+              client.postMessage({
+                type: 'AYFA_PLAY_ADZAN',
+                prayerKey: data.prayerKey || '',
+                prayerLabel: data.prayerLabel || data.prayerKey || 'Sholat',
+                isSubuh: data.isSubuh === 'true',
+                dedupeKey: data.dedupeKey || '',
+                fromClick: true,
+              });
+            } catch {
+              // ignore
+            }
+          }
           return client.focus();
         }
       }

@@ -3,7 +3,10 @@ const UNLOCK_KEY = 'ayfa_adzan_audio_unlocked';
 export const ADZAN_AUDIO_REGULAR = '/audio/adzan-short.wav';
 export const ADZAN_AUDIO_SUBUH = '/audio/adzan-subuh.wav';
 
-let currentAudio = null;
+let sharedAudio = null;
+let globalUnlockAttached = false;
+let endedHandler = null;
+let errorHandler = null;
 let state = {
   unlocked: (() => {
     try {
@@ -19,6 +22,14 @@ let state = {
   blockedReason: '',
   pendingPrayer: null,
 };
+
+function ensureSharedAudio() {
+  if (!sharedAudio && typeof Audio !== 'undefined') {
+    sharedAudio = new Audio(ADZAN_AUDIO_REGULAR);
+    sharedAudio.preload = 'auto';
+  }
+  return sharedAudio;
+}
 
 const listeners = new Set();
 
@@ -48,14 +59,13 @@ export function isAdzanAudioUnlocked() {
 }
 
 export function stopAdzan() {
-  if (currentAudio) {
+  if (sharedAudio) {
     try {
-      currentAudio.pause();
-      currentAudio.currentTime = 0;
+      sharedAudio.pause();
+      sharedAudio.currentTime = 0;
     } catch {
       // ignore
     }
-    currentAudio = null;
   }
   state = {
     ...state,
@@ -70,12 +80,17 @@ export function stopAdzan() {
 
 export async function unlockAdzanAudio() {
   try {
-    const a = new Audio(ADZAN_AUDIO_REGULAR);
+    const a = ensureSharedAudio();
+    if (!a) return { ok: false, reason: 'Audio tidak tersedia.' };
+    if (!a.src || !a.src.includes('adzan-')) {
+      a.src = ADZAN_AUDIO_REGULAR;
+    }
     a.muted = true;
     a.volume = 0.01;
     await a.play();
     a.pause();
     a.currentTime = 0;
+    a.muted = false;
     state = { ...state, unlocked: true, blocked: false, blockedReason: '' };
     try {
       localStorage.setItem(UNLOCK_KEY, 'true');
@@ -95,35 +110,93 @@ export async function unlockAdzanAudio() {
   }
 }
 
+export function attachGlobalAudioUnlockOnce() {
+  if (globalUnlockAttached || typeof window === 'undefined') return;
+  globalUnlockAttached = true;
+
+  const unlockHandler = () => {
+    const a = ensureSharedAudio();
+    if (!a || state.playing) return;
+    const prevMuted = a.muted;
+    const prevVol = a.volume;
+    a.muted = true;
+    a.volume = 0.01;
+    const p = a.play();
+    if (p && typeof p.then === 'function') {
+      p.then(() => {
+        if (!state.playing) {
+          a.pause();
+          a.currentTime = 0;
+        }
+        a.muted = prevMuted;
+        a.volume = prevVol;
+        if (!state.unlocked) {
+          state = { ...state, unlocked: true };
+          try {
+            localStorage.setItem(UNLOCK_KEY, 'true');
+          } catch {
+            // ignore
+          }
+          emit();
+        }
+      }).catch(() => {
+        a.muted = prevMuted;
+        a.volume = prevVol;
+      });
+    }
+    window.removeEventListener('pointerdown', unlockHandler, true);
+    window.removeEventListener('keydown', unlockHandler, true);
+  };
+
+  window.addEventListener('pointerdown', unlockHandler, { capture: true, passive: true });
+  window.addEventListener('keydown', unlockHandler, { capture: true, passive: true });
+}
+
 export async function playAdzan({ isSubuh = false, prayerLabel = '' } = {}) {
-  stopAdzan();
+  const audio = ensureSharedAudio();
+  if (!audio) return { ok: false, blocked: true };
+
+  if (endedHandler) {
+    audio.removeEventListener('ended', endedHandler);
+    endedHandler = null;
+  }
+  if (errorHandler) {
+    audio.removeEventListener('error', errorHandler);
+    errorHandler = null;
+  }
+
+  try {
+    audio.pause();
+    audio.currentTime = 0;
+  } catch {
+    // ignore
+  }
+
   const src = isSubuh ? ADZAN_AUDIO_SUBUH : ADZAN_AUDIO_REGULAR;
-  const audio = new Audio(src);
+  if (!String(audio.src || '').endsWith(src)) {
+    audio.src = src;
+  }
+  audio.muted = false;
   audio.volume = isSubuh ? 0.85 : 0.95;
-  currentAudio = audio;
 
   const label = prayerLabel || (isSubuh ? 'Adzan Subuh' : 'Adzan Singkat');
 
-  audio.addEventListener('ended', () => {
-    if (currentAudio === audio) {
-      currentAudio = null;
-      state = { ...state, playing: false, label: '', pendingPrayer: null };
-      emit();
-    }
-  });
-  audio.addEventListener('error', () => {
-    if (currentAudio === audio) {
-      currentAudio = null;
-      state = {
-        ...state,
-        playing: false,
-        blocked: true,
-        blockedReason: 'Gagal memuat file audio adzan.',
-        pendingPrayer: { isSubuh, prayerLabel: label },
-      };
-      emit();
-    }
-  });
+  endedHandler = () => {
+    state = { ...state, playing: false, label: '', pendingPrayer: null };
+    emit();
+  };
+  errorHandler = () => {
+    state = {
+      ...state,
+      playing: false,
+      blocked: true,
+      blockedReason: 'Gagal memuat file audio adzan.',
+      pendingPrayer: { isSubuh, prayerLabel: label },
+    };
+    emit();
+  };
+  audio.addEventListener('ended', endedHandler, { once: true });
+  audio.addEventListener('error', errorHandler, { once: true });
 
   try {
     await audio.play();
@@ -145,7 +218,6 @@ export async function playAdzan({ isSubuh = false, prayerLabel = '' } = {}) {
     emit();
     return { ok: true };
   } catch {
-    currentAudio = null;
     state = {
       ...state,
       playing: false,
