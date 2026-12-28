@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
@@ -11,6 +11,7 @@ import {
   ChevronRight,
   MoonStar,
   ReceiptText,
+  SlidersHorizontal,
   Sparkles,
   Target,
   Wrench,
@@ -25,14 +26,54 @@ import { HomeHeroCard } from './HomeHeroCard';
 import { computeChildAgeLabel, computePregnancyStats } from '../sikecil/siKecilUtils';
 import { useIbadahData } from '../ibadah/useIbadahData';
 import { getTimezoneAbbr } from '../../lib/ibadahSchedule';
+import {
+  BERANDA_SECTION_CATALOG,
+  DEFAULT_BERANDA_PREFS,
+  getSectionItemCounts,
+  loadBerandaPrefs,
+  saveBerandaPrefs,
+  shouldShowBerandaSection,
+} from '../../lib/berandaLayout';
 
 export function BerandaPage() {
-  const { familyId, simpleMode, toast } = useApp();
+  const { user, familyId, simpleMode, toast } = useApp();
   const queryClient = useQueryClient();
   const month = currentMonthKey();
   const [payingBill, setPayingBill] = useState(null);
   const [payWalletId, setPayWalletId] = useState('');
   const [paying, setPaying] = useState(false);
+  const [layoutPrefs, setLayoutPrefs] = useState(() => loadBerandaPrefs(user?.uid));
+  const [layoutSheetOpen, setLayoutSheetOpen] = useState(false);
+
+  useEffect(() => {
+    setLayoutPrefs(loadBerandaPrefs(user?.uid));
+  }, [user?.uid]);
+
+  const updateLayoutPrefs = (next) => {
+    setLayoutPrefs(saveBerandaPrefs(user?.uid, next));
+  };
+
+  const toggleSection = (id) => {
+    updateLayoutPrefs({
+      ...layoutPrefs,
+      visible: {
+        ...layoutPrefs.visible,
+        [id]: !layoutPrefs.visible[id],
+      },
+    });
+  };
+
+  const toggleHideEmpty = () => {
+    updateLayoutPrefs({
+      ...layoutPrefs,
+      hideEmpty: !layoutPrefs.hideEmpty,
+    });
+  };
+
+  const resetLayout = () => {
+    updateLayoutPrefs(DEFAULT_BERANDA_PREFS);
+    toast('Tampilan Beranda dikembalikan ke default.', 'info');
+  };
 
   const { data: dash, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['dashboard', familyId, month],
@@ -78,12 +119,17 @@ export function BerandaPage() {
   if (isError) return <ErrorState message={error?.message} onRetry={refetch} />;
   if (!dash) return null;
 
+  const counts = getSectionItemCounts(dash);
+  const show = (id) => shouldShowBerandaSection(id, layoutPrefs, counts, simpleMode);
+  const hiddenCount = BERANDA_SECTION_CATALOG.filter((s) => !show(s.id)).length;
+
   return (
     <div className="space-y-5">
       {/* Customizable Hero Card: Photo, Weather & Chosen Financial Widgets */}
       <HomeHeroCard dash={dash} />
 
       {/* Shortcuts */}
+      {show('shortcuts') && (
       <div className="grid grid-cols-4 gap-2">
         {[
           { to: '/goal', label: 'Goal', icon: Target, tone: 'bg-teal-soft text-teal-deep dark:bg-teal-deep/40 dark:text-teal-200' },
@@ -103,8 +149,10 @@ export function BerandaPage() {
           </Link>
         ))}
       </div>
+      )}
 
       {/* Si Kecil Card */}
+      {show('siKecil') && (
       <Link to="/si-kecil" className="block">
         <Card className="p-4 bg-gradient-to-r from-coral-soft/75 via-white to-teal-soft/65 dark:from-coral/15 dark:via-dark-card dark:to-teal-deep/30 border-coral/25 hover:border-coral/50 transition-colors">
           <div className="flex items-center justify-between gap-3">
@@ -153,8 +201,10 @@ export function BerandaPage() {
           </div>
         </Card>
       </Link>
+      )}
 
       {/* Ibadah Card */}
+      {show('ibadah') && (
       <Link to="/ibadah" className="block">
         <Card className="p-4 bg-gradient-to-r from-teal-soft/80 via-white to-cream dark:from-teal-deep/35 dark:via-dark-card dark:to-dark-bg border-teal-deep/20 hover:border-teal-deep/50 transition-colors">
           <div className="flex items-center justify-between gap-3">
@@ -182,8 +232,10 @@ export function BerandaPage() {
           </div>
         </Card>
       </Link>
+      )}
 
       {/* Ringkasan Bulan Ini */}
+      {show('monthlySummary') && (
       <section>
         <SectionTitle
           title="Ringkasan Bulan Ini"
@@ -227,8 +279,10 @@ export function BerandaPage() {
           </span>
         </Card>
       </section>
+      )}
 
       {/* Tagihan Jatuh Tempo */}
+      {show('upcomingBills') && (
       <section>
         <SectionTitle
           title="Tagihan Jatuh Tempo"
@@ -271,8 +325,10 @@ export function BerandaPage() {
           <EmptyState icon={ReceiptText} title="Semua tagihan lunas!" description="Tidak ada tagihan yang menunggu pembayaran bulan ini." />
         )}
       </section>
+      )}
 
       {/* Progres Goal */}
+      {show('goals') && (
       <section>
         <SectionTitle
           title="Progres Goal"
@@ -317,101 +373,190 @@ export function BerandaPage() {
           <EmptyState icon={Target} title="Belum ada goal" description="Buat target tabungan atau dana pendidikan bersama." />
         )}
       </section>
+      )}
 
-      {/* Non-Simple Mode Sections: Agenda & Aktivitas Pasangan */}
-      {!simpleMode && (
-        <>
-          <section>
-            <SectionTitle
-              title="Agenda Terdekat"
-              action={
-                <Link to="/kalender" className="text-xs font-bold text-teal-deep dark:text-teal-300 flex items-center">
-                  Kalender <ChevronRight className="w-3.5 h-3.5" />
-                </Link>
-              }
-            />
-            {dash.upcomingEvents?.length ? (
-              <div className="space-y-2">
-                {dash.upcomingEvents.map((ev) => (
-                  <Card key={ev.id} className="p-3.5 flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-teal-soft dark:bg-teal-deep/40 text-teal-deep dark:text-teal-200 flex items-center justify-center shrink-0">
-                      <CalendarClock className="w-5 h-5" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">{ev.title}</p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                        {formatDate(ev.startAt.slice(0, 10))} {ev.location ? `• ${ev.location}` : ''}
-                      </p>
-                    </div>
-                    {ev.budgetAmount > 0 && <Badge tone="slate">{formatRupiah(ev.budgetAmount)}</Badge>}
-                  </Card>
-                ))}
-              </div>
-            ) : (
-              <EmptyState icon={CalendarClock} title="Belum ada agenda dekat" description="Jadwalkan rencana keluarga atau date night di Kalender." />
-            )}
-          </section>
+      {/* Agenda Terdekat */}
+      {show('upcomingEvents') && (
+        <section>
+          <SectionTitle
+            title="Agenda Terdekat"
+            action={
+              <Link to="/kalender" className="text-xs font-bold text-teal-deep dark:text-teal-300 flex items-center">
+                Kalender <ChevronRight className="w-3.5 h-3.5" />
+              </Link>
+            }
+          />
+          {dash.upcomingEvents?.length ? (
+            <div className="space-y-2">
+              {dash.upcomingEvents.map((ev) => (
+                <Card key={ev.id} className="p-3.5 flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-teal-soft dark:bg-teal-deep/40 text-teal-deep dark:text-teal-200 flex items-center justify-center shrink-0">
+                    <CalendarClock className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">{ev.title}</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {formatDate(ev.startAt.slice(0, 10))} {ev.location ? `• ${ev.location}` : ''}
+                    </p>
+                  </div>
+                  {ev.budgetAmount > 0 && <Badge tone="slate">{formatRupiah(ev.budgetAmount)}</Badge>}
+                </Card>
+              ))}
+            </div>
+          ) : (
+            <EmptyState icon={CalendarClock} title="Belum ada agenda dekat" description="Jadwalkan rencana keluarga atau date night di Kalender." />
+          )}
+        </section>
+      )}
 
-          <section>
-            <SectionTitle
-              title="Aktivitas Pasangan"
-              subtitle="Diperbarui otomatis tanpa refresh"
-              action={
-                <Link to="/keuangan" className="text-xs font-bold text-teal-deep dark:text-teal-300 flex items-center">
-                  Riwayat <ChevronRight className="w-3.5 h-3.5" />
-                </Link>
-              }
-            />
-            {dash.recentActivities?.length ? (
-              <Card className="divide-y divide-slate-100 dark:divide-dark-border overflow-hidden">
-                {dash.recentActivities.map((tx) => {
-                  const isInc = tx.type === 'income';
-                  const isTrf = tx.type === 'transfer';
-                  return (
-                    <div key={tx.id} className="p-3.5 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span
-                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                            isInc
-                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
-                              : isTrf
-                                ? 'bg-teal-soft text-teal-deep dark:bg-teal-deep/40 dark:text-teal-200'
-                                : 'bg-coral-soft text-coral-dark dark:bg-coral/20 dark:text-coral'
-                          }`}
-                        >
-                          {isInc ? <ArrowDownLeft className="w-4 h-4" /> : isTrf ? <ArrowLeftRight className="w-4 h-4" /> : <ArrowUpRight className="w-4 h-4" />}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                            {tx.category}
-                          </p>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                            {tx.createdByName} • {tx.note || tx.walletName}
-                          </p>
-                        </div>
-                      </div>
+      {/* Aktivitas Pasangan */}
+      {show('recentActivities') && (
+        <section>
+          <SectionTitle
+            title="Aktivitas Pasangan"
+            subtitle="Diperbarui otomatis tanpa refresh"
+            action={
+              <Link to="/keuangan" className="text-xs font-bold text-teal-deep dark:text-teal-300 flex items-center">
+                Riwayat <ChevronRight className="w-3.5 h-3.5" />
+              </Link>
+            }
+          />
+          {dash.recentActivities?.length ? (
+            <Card className="divide-y divide-slate-100 dark:divide-dark-border overflow-hidden">
+              {dash.recentActivities.map((tx) => {
+                const isInc = tx.type === 'income';
+                const isTrf = tx.type === 'transfer';
+                return (
+                  <div key={tx.id} className="p-3.5 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
                       <span
-                        className={`text-xs font-extrabold whitespace-nowrap ${
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                           isInc
-                            ? 'text-emerald-700 dark:text-emerald-300'
+                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
                             : isTrf
-                              ? 'text-teal-deep dark:text-teal-300'
-                              : 'text-slate-800 dark:text-slate-100'
+                              ? 'bg-teal-soft text-teal-deep dark:bg-teal-deep/40 dark:text-teal-200'
+                              : 'bg-coral-soft text-coral-dark dark:bg-coral/20 dark:text-coral'
                         }`}
                       >
-                        {isInc ? '+' : isTrf ? '' : '-'}
-                        {formatRupiah(tx.amountIdr)}
+                        {isInc ? <ArrowDownLeft className="w-4 h-4" /> : isTrf ? <ArrowLeftRight className="w-4 h-4" /> : <ArrowUpRight className="w-4 h-4" />}
                       </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                          {tx.category}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {tx.createdByName} • {tx.note || tx.walletName}
+                        </p>
+                      </div>
                     </div>
-                  );
-                })}
-              </Card>
-            ) : (
-              <EmptyState icon={ArrowLeftRight} title="Belum ada aktivitas" description="Tekan tombol (+) untuk mencatat transaksi pertama." />
-            )}
-          </section>
-        </>
+                    <span
+                      className={`text-xs font-extrabold whitespace-nowrap ${
+                        isInc
+                          ? 'text-emerald-700 dark:text-emerald-300'
+                          : isTrf
+                            ? 'text-teal-deep dark:text-teal-300'
+                            : 'text-slate-800 dark:text-slate-100'
+                      }`}
+                    >
+                      {isInc ? '+' : isTrf ? '' : '-'}
+                      {formatRupiah(tx.amountIdr)}
+                    </span>
+                  </div>
+                );
+              })}
+            </Card>
+          ) : (
+            <EmptyState icon={ArrowLeftRight} title="Belum ada aktivitas" description="Tekan tombol (+) untuk mencatat transaksi pertama." />
+          )}
+        </section>
       )}
+
+      {/* Beranda Visibility Settings Trigger */}
+      <div className="flex justify-center pt-1 pb-2">
+        <button
+          type="button"
+          onClick={() => setLayoutSheetOpen(true)}
+          className="min-h-[38px] px-4 rounded-full bg-white dark:bg-dark-card border border-slate-200/80 dark:border-dark-border text-[11px] font-bold text-slate-700 dark:text-slate-200 shadow-soft flex items-center gap-1.5 active:scale-95 transition-transform"
+        >
+          <SlidersHorizontal className="w-3.5 h-3.5 text-teal-deep dark:text-teal-300" />
+          Atur tampilan Beranda
+          {hiddenCount > 0 && (
+            <span className="px-1.5 py-0.5 rounded-full bg-teal-soft dark:bg-teal-deep/40 text-teal-deep dark:text-teal-200 text-[10px]">
+              {hiddenCount} disembunyikan
+            </span>
+          )}
+        </button>
+      </div>
+
+      {/* Beranda Visibility Settings Sheet */}
+      <BottomSheet open={layoutSheetOpen} onClose={() => setLayoutSheetOpen(false)} title="Atur Tampilan Beranda">
+        <div className="space-y-3">
+          <label className="rounded-2xl border border-teal-deep/25 bg-teal-soft/50 dark:bg-teal-deep/25 p-3.5 flex items-start gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(layoutPrefs.hideEmpty)}
+              onChange={toggleHideEmpty}
+              className="w-4 h-4 mt-0.5 accent-teal-deep rounded shrink-0"
+            />
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold text-slate-900 dark:text-slate-100">
+                Sembunyikan otomatis jika kosong
+              </p>
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug mt-0.5">
+                Tagihan, goal, agenda, atau ringkasan yang belum ada nilainya otomatis tidak tampil agar Beranda tetap bersih.
+              </p>
+            </div>
+          </label>
+
+          <div className="space-y-2">
+            <p className="text-xs font-bold text-slate-800 dark:text-slate-100">Bagian yang Ditampilkan</p>
+            {BERANDA_SECTION_CATALOG.map((item) => {
+              const checked = Boolean(layoutPrefs.visible[item.id]);
+              const count = item.autoHideIfEmpty ? Number(counts[item.id] || 0) : null;
+              const simpleBlocked = simpleMode && (item.id === 'upcomingEvents' || item.id === 'recentActivities');
+              return (
+                <label
+                  key={item.id}
+                  className={`rounded-2xl border p-3 flex items-center justify-between gap-2.5 cursor-pointer transition-colors ${
+                    checked && !simpleBlocked
+                      ? 'bg-white dark:bg-dark-card border-slate-200/80 dark:border-dark-border'
+                      : 'bg-cream/60 dark:bg-dark-bg/60 border-slate-200/50 dark:border-dark-border/60 opacity-75'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleSection(item.id)}
+                      className="w-4 h-4 accent-teal-deep rounded shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">{item.label}</p>
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                        {simpleBlocked ? 'Disembunyikan oleh Mode Simpel' : item.desc}
+                      </p>
+                    </div>
+                  </div>
+                  {count !== null && (
+                    <Badge tone={count > 0 ? 'teal' : 'slate'}>
+                      {count === 0 ? 'Kosong' : item.id === 'monthlySummary' ? 'Ada data' : `${count} item`}
+                    </Badge>
+                  )}
+                </label>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 pt-1">
+            <Button type="button" variant="soft" onClick={resetLayout} className="text-xs">
+              Reset Default
+            </Button>
+            <Button type="button" onClick={() => setLayoutSheetOpen(false)} className="text-xs">
+              Selesai
+            </Button>
+          </div>
+        </div>
+      </BottomSheet>
 
       {/* Pay Bill Sheet */}
       <BottomSheet open={Boolean(payingBill)} onClose={() => setPayingBill(null)} title="Bayar Tagihan">
