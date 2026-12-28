@@ -34,6 +34,7 @@ type APIHandler struct {
 	tools            *service.ToolsService
 	child            *service.ChildService
 	notif            *service.NotificationService
+	ibadah           *service.IbadahService
 }
 
 func NewAPIHandler(

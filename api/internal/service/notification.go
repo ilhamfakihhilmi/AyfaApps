@@ -39,6 +39,7 @@ var NotificationCategories = []string{
 	"monthly_age",
 	"daily_summary",
 	"tx_capture",
+	"prayer",
 }
 
 // FCMPusher abstracts push notification delivery so tests can inject a mock pusher.
@@ -91,7 +92,12 @@ type NotificationService struct {
 	pusher         FCMPusher
 	webPush        WebPushSender
 	scheduler      ReminderScheduler
+	prayerSweeper  func(ctx context.Context, now time.Time) int
 	vapidPublicKey string
+}
+
+func (s *NotificationService) SetPrayerSweeper(fn func(ctx context.Context, now time.Time) int) {
+	s.prayerSweeper = fn
 }
 
 func NewNotificationService(store repository.Store, pusher FCMPusher) *NotificationService {

@@ -15,6 +15,10 @@
 }
 
 @layer utilities {
+  .font-arabic {
+    font-family: 'Amiri', 'Scheherazade New', 'Traditional Arabic', 'Times New Roman', serif;
+  }
+
   .touch-target {
     min-height: 44px;
     min-width: 44px;

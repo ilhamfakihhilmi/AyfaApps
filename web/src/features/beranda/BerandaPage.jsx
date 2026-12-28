@@ -9,6 +9,7 @@ import {
   CalendarClock,
   Camera,
   ChevronRight,
+  MoonStar,
   ReceiptText,
   Sparkles,
   Target,
@@ -22,6 +23,8 @@ import { BottomSheet } from '../../components/BottomSheet';
 import { Select } from '../../components/FormFields';
 import { HomeHeroCard } from './HomeHeroCard';
 import { computeChildAgeLabel, computePregnancyStats } from '../sikecil/siKecilUtils';
+import { useIbadahData } from '../ibadah/useIbadahData';
+import { getTimezoneAbbr } from '../../lib/ibadahSchedule';
 
 export function BerandaPage() {
   const { familyId, simpleMode, toast } = useApp();
@@ -48,6 +51,8 @@ export function BerandaPage() {
     queryFn: () => api.get(`/families/${familyId}/children`),
     enabled: Boolean(familyId),
   });
+
+  const ibadah = useIbadahData({ syncTimers: false });
 
   const handleConfirmPayBill = async () => {
     if (!payingBill) return;
@@ -142,6 +147,35 @@ export function BerandaPage() {
                     )}
                   </div>
                 )}
+              </div>
+            </div>
+            <ChevronRight className="w-5 h-5 text-teal-deep dark:text-teal-300 shrink-0" />
+          </div>
+        </Card>
+      </Link>
+
+      {/* Ibadah Card */}
+      <Link to="/ibadah" className="block">
+        <Card className="p-4 bg-gradient-to-r from-teal-soft/80 via-white to-cream dark:from-teal-deep/35 dark:via-dark-card dark:to-dark-bg border-teal-deep/20 hover:border-teal-deep/50 transition-colors">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="w-11 h-11 rounded-2xl bg-teal-deep text-white flex items-center justify-center shrink-0 shadow-sm">
+                <MoonStar className="w-6 h-6" />
+              </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <p className="text-sm font-extrabold text-slate-900 dark:text-slate-100">Ibadah</p>
+                  {ibadah.nextPrayer && (
+                    <Badge tone="teal">
+                      {ibadah.nextPrayer.label} {ibadah.nextPrayer.time} {getTimezoneAbbr(ibadah.timezone)}
+                    </Badge>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate mt-0.5 tabular-nums">
+                  {ibadah.nextPrayer
+                    ? `${ibadah.isTomorrow ? 'Besok • ' : ''}${ibadah.nextPrayer.hhmmss} lagi (${ibadah.nextPrayer.human}) • ${ibadah.prefs.cityName || 'Jakarta'}`
+                    : 'Jadwal sholat Kemenag 30 hari offline & adzan singkat'}
+                </p>
               </div>
             </div>
             <ChevronRight className="w-5 h-5 text-teal-deep dark:text-teal-300 shrink-0" />

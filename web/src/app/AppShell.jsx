@@ -24,6 +24,9 @@ import { AyFaLogo } from '../components/UI';
 import { QuickAddSheet } from '../components/QuickAddSheet';
 import { AccountFamilySheet } from '../components/AccountFamilySheet';
 import { TxConfirmSheet } from '../components/TxConfirmSheet';
+import { AdzanFloatingBanner } from '../components/AdzanFloatingBanner';
+import { NotificationService } from '../lib/notifications/notificationService';
+import { useIbadahData } from '../features/ibadah/useIbadahData';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Beranda', icon: Home, end: true },
@@ -61,6 +64,16 @@ export function AppShell() {
   const [activeTxNotif, setActiveTxNotif] = useState(null);
   const shownTxNotifIdsRef = useRef(new Set());
   const pushUpgradedRef = useRef('');
+
+  // Keep foreground prayer notifications & short adzan audio scheduled on any page
+  useIbadahData({ syncTimers: true });
+
+  // Handle taps on Capacitor native local notifications
+  useEffect(() => {
+    return NotificationService.registerActionListener((path) => {
+      if (path) navigate(path);
+    });
+  }, [navigate]);
 
   // Auto-upgrade already-granted phones to a real RFC 8291 Web Push subscription (once per user session)
   useEffect(() => {
@@ -389,6 +402,7 @@ export function AppShell() {
         notif={activeTxNotif}
         onClose={() => setActiveTxNotif(null)}
       />
+      <AdzanFloatingBanner />
     </div>
   );
 }

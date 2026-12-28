@@ -1,0 +1,16 @@
+{
+  "appId": "id.ayfa.app",
+  "appName": "AyFa",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https",
+    "iosScheme": "capacitor"
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_ayfa",
+      "iconColor": "#0F4C5C",
+      "sound": "adzan_short.wav"
+    }
+  }
+}

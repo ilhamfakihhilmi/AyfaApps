@@ -13,6 +13,7 @@ import { MaintenancePage } from './features/maintenance/MaintenancePage';
 import { BerduaPage } from './features/berdua/BerduaPage';
 import { PraktisPage } from './features/praktis/PraktisPage';
 import { SiKecilPage } from './features/sikecil/SiKecilPage';
+import { IbadahPage } from './features/ibadah/IbadahPage';
 import { SplashLoader } from './components/SplashLoader';
 import { GlobalActivityLoader } from './components/GlobalActivityLoader';
 import { UpdateBanner } from './components/UpdateBanner';
@@ -57,6 +58,7 @@ function ProtectedRoutes() {
               <Route path="/maintenance" element={<MaintenancePage />} />
               <Route path="/berdua" element={<BerduaPage />} />
               <Route path="/si-kecil" element={<SiKecilPage />} />
+              <Route path="/ibadah" element={<IbadahPage />} />
               <Route path="/praktis" element={<PraktisPage />} />
               <Route path="/onboarding" element={<OnboardingPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />

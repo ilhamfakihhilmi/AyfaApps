@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowDown,
@@ -13,6 +14,7 @@ import {
   Info,
   LocateFixed,
   MapPin,
+  MoonStar,
   SlidersHorizontal,
   Sun,
   Trash2,
@@ -31,6 +33,8 @@ import {
 import { BottomSheet } from '../../components/BottomSheet';
 import { Input, Select } from '../../components/FormFields';
 import { Button } from '../../components/UI';
+import { PRAYER_KEYS, PRAYER_LABELS, getTimezoneAbbr } from '../../lib/ibadahSchedule';
+import { useIbadahData } from '../ibadah/useIbadahData';
 
 const COMPACT_WIDGET_IDS = new Set(['netCashflow', 'monthlyIncome', 'monthlyExpense', 'unpaidBills']);
 
@@ -71,6 +75,7 @@ export function HomeHeroCard({ dash }) {
   });
 
   const needsWeather = activeWidgets.includes('weather');
+  const needsPrayer = activeWidgets.includes('prayerTimes');
   const { data: weatherSlots } = useQuery({
     queryKey: ['weather', lat.toFixed(2), lon.toFixed(2)],
     queryFn: () => fetchTodayWeather(lat, lon),
@@ -78,6 +83,7 @@ export function HomeHeroCard({ dash }) {
     staleTime: 1000 * 60 * 30,
     retry: 1,
   });
+  const ibadah = useIbadahData({ syncTimers: false });
 
   const openConfigSheet = () => {
     setDraft({
@@ -329,6 +335,47 @@ export function HomeHeroCard({ dash }) {
                         ))}
                       </div>
                     </div>
+                  );
+                }
+
+                if (id === 'prayerTimes' && needsPrayer) {
+                  const tzAbbr = getTimezoneAbbr(ibadah.timezone);
+                  return (
+                    <Link
+                      key="prayerTimes"
+                      to="/ibadah"
+                      className="block rounded-2xl bg-white/15 hover:bg-white/20 backdrop-blur-md border border-white/25 px-3 py-2.5 transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <span className="text-[10px] font-bold text-white/95 flex items-center gap-1 truncate">
+                          <MoonStar className="w-3 h-3 text-coral-soft shrink-0" />
+                          {ibadah.nextPrayer
+                            ? `Berikutnya: ${ibadah.nextPrayer.label} ${ibadah.nextPrayer.time} ${tzAbbr}`
+                            : 'Jadwal Sholat'}
+                        </span>
+                        <span className="text-[10px] font-extrabold font-mono text-emerald-200 shrink-0 tabular-nums">
+                          {ibadah.nextPrayer?.hhmmss || '--:--:--'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-5 gap-1 text-center">
+                        {PRAYER_KEYS.map((k) => {
+                          const isNext = !ibadah.isTomorrow && ibadah.nextPrayer?.key === k;
+                          return (
+                            <div
+                              key={k}
+                              className={`rounded-xl py-1 px-0.5 ${
+                                isNext ? 'bg-coral/85 text-white shadow-sm' : 'bg-black/10 text-white/90'
+                              }`}
+                            >
+                              <p className="text-[9px] font-semibold opacity-90 truncate">{PRAYER_LABELS[k]}</p>
+                              <p className="text-[11px] font-extrabold tabular-nums mt-0.5">
+                                {ibadah.todaySchedule?.[k] || '--:--'}
+                              </p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </Link>
                   );
                 }
 

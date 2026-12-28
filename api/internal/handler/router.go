@@ -36,8 +36,11 @@ func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth
 	}
 	child := service.NewChildService(store, fin)
 	child.SetNotificationService(notif)
+	ibadah := service.NewIbadahService(store, notif)
+	notif.SetPrayerSweeper(ibadah.SweepAllPrayerNotifications)
 	h := NewAPIHandler(cfg.AppMode, store, fin, fam, prv, tools, child)
 	h.notif = notif
+	h.ibadah = ibadah
 	h.cloudTasksSecret = cfg.CloudTasksSecret
 
 	v1 := r.Group("/api/v1")
@@ -48,6 +51,11 @@ func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth
 	})
 	v1.GET("/health", h.Health)
 	v1.GET("/reference/si-kecil", h.GetSiKecilReference)
+	v1.GET("/ibadah/cities", h.ListIbadahCities)
+	v1.GET("/ibadah/schedule", h.GetIbadahSchedule)
+	v1.GET("/ibadah/quran/surahs", h.ListQuranSurahs)
+	v1.GET("/ibadah/quran/surahs/:number", h.GetQuranSurah)
+	v1.GET("/ibadah/doa", h.ListDailyDoas)
 	v1.GET("/invites/preview", h.PreviewInvite)
 	v1.GET("/auth/dev-accounts", h.DevAccounts)
 	v1.POST("/auth/dev-register", h.DevRegister)
@@ -77,6 +85,14 @@ func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth
 	authed.POST("/me/devices", h.RegisterMyDevice)
 	authed.POST("/me/devices/test-push", h.TestMyDevicePush)
 	authed.DELETE("/me/devices/:deviceId", h.DeleteMyDevice)
+	authed.GET("/me/ibadah/prefs", h.GetMyIbadahPrefs)
+	authed.PUT("/me/ibadah/prefs", h.UpdateMyIbadahPrefs)
+	authed.POST("/me/ibadah/evaluate", h.EvaluateMyIbadahAlerts)
+	authed.GET("/me/ibadah/quran", h.GetMyQuranState)
+	authed.PUT("/me/ibadah/quran", h.UpdateMyQuranState)
+	authed.GET("/me/ibadah/tracker", h.GetMyIbadahTracker)
+	authed.PUT("/me/ibadah/tracker", h.UpdateMyIbadahTracker)
+	authed.PUT("/me/ibadah/checklist/:date", h.UpsertMyIbadahChecklist)
 	authed.POST("/families", h.CreateFamily)
 	authed.POST("/invites/accept", h.AcceptInvite)
 
@@ -276,6 +292,11 @@ func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth
 	famGrp.POST("/children/:childId/timers/start", h.StartChildTimer)
 	famGrp.POST("/children/:childId/timers/stop", h.StopChildTimer)
 	famGrp.POST("/notifications/evaluate", h.EvaluateFamilyAlerts)
+
+	// Ibadah (Tahap 2: Target Khatam Bersama)
+	famGrp.GET("/ibadah/khatam", h.GetFamilyKhatam)
+	famGrp.PUT("/ibadah/khatam", h.SaveFamilyKhatam)
+	famGrp.POST("/ibadah/khatam/juz/:juz", h.ToggleFamilyKhatamJuz)
 
 	return r
 }

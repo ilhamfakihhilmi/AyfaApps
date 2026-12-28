@@ -174,5 +174,8 @@ func (s *NotificationService) SweepAllDueAlerts(ctx context.Context, now time.Ti
 		}
 		notificationsCreated += created
 	}
+	if s.prayerSweeper != nil {
+		notificationsCreated += s.prayerSweeper(ctx, now)
+	}
 	return familiesChecked, notificationsCreated, nil
 }

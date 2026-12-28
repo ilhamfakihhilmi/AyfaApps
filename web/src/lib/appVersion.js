@@ -1,8 +1,19 @@
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.1.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.2.0';
 export const BUILD_ID = typeof __BUILD_ID__ !== 'undefined' ? __BUILD_ID__ : 'dev';
 export const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : '';
 
 export const RELEASE_NOTES = [
+  {
+    version: '1.2.0',
+    date: '2026-12-28',
+    title: 'Modul Ibadah Lengkap (Tahap 1–4)',
+    highlights: [
+      'Jadwal sholat Kemenag RI 30 hari offline (GPS / pilih kota), countdown zona waktu lokasi, & suara adzan singkat CC0 (<30 detik, khusus Subuh).',
+      "Al-Qur'an lengkap 114 surah & 30 juz verbatim Kemenag/LPMQ (EQuran.id API v2), audio per ayat 6 qari, bookmark, lanjut baca, offline IndexedDB & Target Khatam Bersama.",
+      'Arah kiblat kompas sensor + jarak Ka\'bah, 227 doa harian resmi Hisnul Muslim, kalender Hijriah, jadwal puasa sunnah, mode Ramadan & checklist ibadah privat.',
+      'Bungkus Capacitor (Android/iOS) dengan 3 channel suara kustom, kuota aman 50/64 notifikasi iOS, auto-refresh saat resume & anti-dobel push FCM.',
+    ],
+  },
   {
     version: '1.1.0',
     date: '2026-12-28',

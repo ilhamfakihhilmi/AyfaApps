@@ -1,5 +1,6 @@
 export const HOME_WIDGET_CATALOG = [
   { id: 'weather', label: 'Cuaca Hari Ini', desc: 'Prakiraan Pagi, Siang, Sore & Malam sesuai kota' },
+  { id: 'prayerTimes', label: 'Jadwal Sholat & Berikutnya', desc: 'Waktu sholat hari ini, sholat berikutnya & hitung mundur' },
   { id: 'totalBalance', label: 'Total Saldo', desc: 'Gabungan saldo semua wallet keluarga' },
   { id: 'freeCash', label: 'Uang Bebas Bulan Ini', desc: 'Saldo aman dibelanjakan beserta rincian' },
   { id: 'netCashflow', label: 'Sisa Saldo Bulan Ini', desc: 'Selisih pemasukan & pengeluaran bulan ini' },
@@ -8,7 +9,7 @@ export const HOME_WIDGET_CATALOG = [
   { id: 'unpaidBills', label: 'Tagihan Belum Dibayar', desc: 'Total tagihan jatuh tempo bulan ini' },
 ];
 
-export const DEFAULT_HOME_WIDGETS = ['weather', 'totalBalance', 'freeCash'];
+export const DEFAULT_HOME_WIDGETS = ['weather', 'prayerTimes', 'totalBalance', 'freeCash'];
 
 export const INDONESIA_CITIES = [
   { name: 'Jakarta', lat: -6.2088, lon: 106.8456 },

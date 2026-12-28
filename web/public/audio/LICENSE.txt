@@ -1,0 +1,20 @@
+Lisensi Audio Pengingat Waktu Sholat AyFa
+=========================================
+
+File:
+- adzan-short.wav (~14 detik) — Penanda waktu sholat Dzuhur, Ashar, Maghrib, Isya (tangga nada Hijaz)
+- adzan-subuh.wav (~16 detik) — Penanda waktu sholat Subuh yang lebih lembut (tangga nada Saba)
+
+Lisensi:
+CC0 1.0 Universal (Public Domain Dedication)
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Keterangan:
+Kedua file audio disintesis secara orisinal untuk aplikasi AyFa sebagai penanda
+adzan singkat (< 30 detik) tanpa hak cipta pihak ketiga, aman untuk dibundel
+di PWA maupun paket aplikasi native Capacitor (Android/iOS).
+
+Catatan Kustomisasi:
+Jika pemilik aplikasi ingin mengganti dengan rekaman adzan vokal < 30 detik
+yang berlisensi jelas (mis. domain publik / CC0), cukup ganti kedua file ini
+dengan nama yang sama (format WAV/MP3/CAF untuk iOS bundle).

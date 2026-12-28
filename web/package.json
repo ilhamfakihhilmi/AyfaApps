@@ -1,15 +1,22 @@
 {
   "name": "ayfa-web",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "cap:audio": "node scripts/sync-capacitor-audio.mjs",
+    "cap:sync": "npm run build && node scripts/sync-capacitor-audio.mjs && npx cap sync",
+    "cap:android": "npx cap open android",
+    "cap:ios": "npx cap open ios"
   },
   "dependencies": {
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/local-notifications": "^9.0.1",
     "@hookform/resolvers": "^3.9.1",
     "@tanstack/react-query": "^5.62.11",
     "@vercel/queue": "^0.12.1",
@@ -26,6 +33,7 @@
     "zod": "^3.24.1"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.7.2",
     "@eslint/js": "^9.17.0",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",

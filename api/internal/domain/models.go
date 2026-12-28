@@ -55,6 +55,7 @@ type Family struct {
 	AllocationWantsPct   int64             `json:"allocationWantsPct" firestore:"allocationWantsPct"`
 	AllocationSavingsPct int64             `json:"allocationSavingsPct" firestore:"allocationSavingsPct"`
 	HomeCard             *HomeCardConfig   `json:"homeCard,omitempty" firestore:"homeCard"`
+	Khatam               *KhatamTarget     `json:"khatam,omitempty" firestore:"khatam,omitempty"`
 	CategoryRules        map[string]string `json:"categoryRules,omitempty" firestore:"categoryRules"`
 	RecapImports         []RecapImportLog  `json:"recapImports,omitempty" firestore:"recapImports"`
 	CreatedBy            string            `json:"createdBy" firestore:"createdBy"`
@@ -675,17 +676,201 @@ type ChildReminder struct {
 	DeletedAt           *time.Time `json:"deletedAt,omitempty" firestore:"deletedAt"`
 }
 
+type PrayerSettingItem struct {
+	Mode       string `json:"mode" firestore:"mode"`             // adzan | notify | off
+	BeforeMins int    `json:"beforeMins" firestore:"beforeMins"` // 0..60
+}
+
+type PrayerPreferences struct {
+	LocationMode      string                       `json:"locationMode" firestore:"locationMode"` // gps | city
+	CityID            string                       `json:"cityId,omitempty" firestore:"cityId"`
+	CityName          string                       `json:"cityName" firestore:"cityName"`
+	Latitude          float64                      `json:"latitude" firestore:"latitude"`
+	Longitude         float64                      `json:"longitude" firestore:"longitude"`
+	Timezone          string                       `json:"timezone" firestore:"timezone"`
+	PushEnabled       bool                         `json:"pushEnabled" firestore:"pushEnabled"`
+	NativeLocalActive bool                         `json:"nativeLocalActive" firestore:"nativeLocalActive"`
+	Prayers           map[string]PrayerSettingItem `json:"prayers" firestore:"prayers"`
+	UpdatedAt         time.Time                    `json:"updatedAt" firestore:"updatedAt"`
+}
+
+type KemenagCity struct {
+	ID        string  `json:"id"`
+	Name      string  `json:"name"`
+	Province  string  `json:"province,omitempty"`
+	Latitude  float64 `json:"latitude,omitempty"`
+	Longitude float64 `json:"longitude,omitempty"`
+	Timezone  string  `json:"timezone"`
+}
+
+type PrayerDaySchedule struct {
+	Date      string `json:"date"` // YYYY-MM-DD
+	Imsak     string `json:"imsak"`
+	Subuh     string `json:"subuh"`
+	Terbit    string `json:"terbit"`
+	Dhuha     string `json:"dhuha"`
+	Dzuhur    string `json:"dzuhur"`
+	Ashar     string `json:"ashar"`
+	Maghrib   string `json:"maghrib"`
+	Isya      string `json:"isya"`
+	HijriDate string `json:"hijriDate,omitempty"`
+}
+
+type PrayerScheduleResponse struct {
+	Source    string              `json:"source"`
+	Method    string              `json:"method"`
+	CityID    string              `json:"cityId,omitempty"`
+	CityName  string              `json:"cityName"`
+	Latitude  float64             `json:"latitude"`
+	Longitude float64             `json:"longitude"`
+	Timezone  string              `json:"timezone"`
+	FetchedAt string              `json:"fetchedAt"`
+	CacheDays int                 `json:"cacheDays"`
+	Days      []PrayerDaySchedule `json:"days"`
+}
+
 type NotificationPreferences struct {
-	Enabled            bool            `json:"enabled" firestore:"enabled"`
-	Categories         map[string]bool `json:"categories" firestore:"categories"`
-	QuietHoursEnabled  bool            `json:"quietHoursEnabled" firestore:"quietHoursEnabled"`
-	QuietStart         string          `json:"quietStart" firestore:"quietStart"` // HH:MM
-	QuietEnd           string          `json:"quietEnd" firestore:"quietEnd"`     // HH:MM
-	Timezone           string          `json:"timezone" firestore:"timezone"`
-	LockScreenSafeText bool            `json:"lockScreenSafeText" firestore:"lockScreenSafeText"`
-	CoalesceWindowSec  int             `json:"coalesceWindowSec" firestore:"coalesceWindowSec"`
-	CaptureToken       string          `json:"-" firestore:"captureToken"`
-	UpdatedAt          time.Time       `json:"updatedAt" firestore:"updatedAt"`
+	Enabled            bool               `json:"enabled" firestore:"enabled"`
+	Categories         map[string]bool    `json:"categories" firestore:"categories"`
+	QuietHoursEnabled  bool               `json:"quietHoursEnabled" firestore:"quietHoursEnabled"`
+	QuietStart         string             `json:"quietStart" firestore:"quietStart"` // HH:MM
+	QuietEnd           string             `json:"quietEnd" firestore:"quietEnd"`     // HH:MM
+	Timezone           string             `json:"timezone" firestore:"timezone"`
+	LockScreenSafeText bool               `json:"lockScreenSafeText" firestore:"lockScreenSafeText"`
+	CoalesceWindowSec  int                `json:"coalesceWindowSec" firestore:"coalesceWindowSec"`
+	CaptureToken       string             `json:"-" firestore:"captureToken"`
+	Prayer             *PrayerPreferences  `json:"prayer,omitempty" firestore:"prayer,omitempty"`
+	Quran              *QuranUserState     `json:"quran,omitempty" firestore:"quran,omitempty"`
+	IbadahTracker      *IbadahTrackerState `json:"ibadahTracker,omitempty" firestore:"ibadahTracker,omitempty"`
+	UpdatedAt          time.Time           `json:"updatedAt" firestore:"updatedAt"`
+}
+
+// --- Modul Ibadah (Tahap 3: Doa Harian, Mode Ramadan & Checklist Privat) ---
+
+type DoaItem struct {
+	ID      int      `json:"id"`
+	Grup    string   `json:"grup"`
+	Nama    string   `json:"nama"`
+	Ar      string   `json:"ar"`
+	Tr      string   `json:"tr"`
+	Idn     string   `json:"idn"`
+	Tentang string   `json:"tentang"`
+	Tag     []string `json:"tag,omitempty"`
+}
+
+type DoaListResponse struct {
+	Source      string    `json:"source"`
+	SourceURL   string    `json:"sourceUrl"`
+	RetrievedAt string    `json:"retrievedAt"`
+	Total       int       `json:"total"`
+	Items       []DoaItem `json:"items"`
+}
+
+type IbadahDailyChecklist struct {
+	Date        string          `json:"date" firestore:"date"`
+	Items       map[string]bool `json:"items" firestore:"items"`
+	FastingType string          `json:"fastingType,omitempty" firestore:"fastingType,omitempty"`
+	Notes       string          `json:"notes,omitempty" firestore:"notes,omitempty"`
+	UpdatedAt   string          `json:"updatedAt" firestore:"updatedAt"`
+}
+
+type IbadahTrackerState struct {
+	PrivateByDefault     bool                            `json:"privateByDefault" firestore:"privateByDefault"`
+	RamadanMode          string                          `json:"ramadanMode" firestore:"ramadanMode"` // auto | on | off
+	FavoriteDoaIDs       []int                           `json:"favoriteDoaIds" firestore:"favoriteDoaIds"`
+	CustomChecklistItems []string                        `json:"customChecklistItems" firestore:"customChecklistItems"`
+	DailyLogs            map[string]IbadahDailyChecklist `json:"dailyLogs" firestore:"dailyLogs"`
+	UpdatedAt            time.Time                       `json:"updatedAt" firestore:"updatedAt"`
+}
+
+// --- Modul Ibadah (Tahap 2: Al-Qur'an & Target Khatam Bersama) ---
+
+type QuranSurahSummary struct {
+	Nomor       int               `json:"nomor"`
+	Nama        string            `json:"nama"`
+	NamaLatin   string            `json:"namaLatin"`
+	JumlahAyat  int               `json:"jumlahAyat"`
+	TempatTurun string            `json:"tempatTurun"`
+	Arti        string            `json:"arti"`
+	Deskripsi   string            `json:"deskripsi"`
+	AudioFull   map[string]string `json:"audioFull,omitempty"`
+}
+
+type QuranAyat struct {
+	NomorAyat     int               `json:"nomorAyat"`
+	TeksArab      string            `json:"teksArab"`
+	TeksLatin     string            `json:"teksLatin"`
+	TeksIndonesia string            `json:"teksIndonesia"`
+	Audio         map[string]string `json:"audio,omitempty"`
+}
+
+type QuranSurahListResponse struct {
+	Source      string              `json:"source"`
+	SourceURL   string              `json:"sourceUrl"`
+	RetrievedAt string              `json:"retrievedAt"`
+	Surahs      []QuranSurahSummary `json:"surahs"`
+}
+
+type QuranSurahDetailResponse struct {
+	Source      string            `json:"source"`
+	SourceURL   string            `json:"sourceUrl"`
+	RetrievedAt string            `json:"retrievedAt"`
+	Nomor       int               `json:"nomor"`
+	Nama        string            `json:"nama"`
+	NamaLatin   string            `json:"namaLatin"`
+	JumlahAyat  int               `json:"jumlahAyat"`
+	TempatTurun string            `json:"tempatTurun"`
+	Arti        string            `json:"arti"`
+	Deskripsi   string            `json:"deskripsi"`
+	AudioFull   map[string]string `json:"audioFull,omitempty"`
+	Ayat        []QuranAyat       `json:"ayat"`
+}
+
+type QuranBookmark struct {
+	Surah     int    `json:"surah" firestore:"surah"`
+	SurahName string `json:"surahName" firestore:"surahName"`
+	Ayat      int    `json:"ayat" firestore:"ayat"`
+	Note      string `json:"note,omitempty" firestore:"note,omitempty"`
+	CreatedAt string `json:"createdAt" firestore:"createdAt"`
+}
+
+type QuranLastRead struct {
+	Surah     int    `json:"surah" firestore:"surah"`
+	SurahName string `json:"surahName" firestore:"surahName"`
+	Ayat      int    `json:"ayat" firestore:"ayat"`
+	Juz       int    `json:"juz,omitempty" firestore:"juz,omitempty"`
+	UpdatedAt string `json:"updatedAt" firestore:"updatedAt"`
+}
+
+type QuranUserState struct {
+	FontSize        int             `json:"fontSize" firestore:"fontSize"`
+	ShowLatin       bool            `json:"showLatin" firestore:"showLatin"`
+	ShowTranslation bool            `json:"showTranslation" firestore:"showTranslation"`
+	ReciterID       string          `json:"reciterId" firestore:"reciterId"`
+	AutoNextAudio   bool            `json:"autoNextAudio" firestore:"autoNextAudio"`
+	LastRead        *QuranLastRead  `json:"lastRead,omitempty" firestore:"lastRead,omitempty"`
+	Bookmarks       []QuranBookmark `json:"bookmarks" firestore:"bookmarks"`
+	UpdatedAt       time.Time       `json:"updatedAt" firestore:"updatedAt"`
+}
+
+type KhatamJuzCompletion struct {
+	Juz             int    `json:"juz" firestore:"juz"`
+	Completed       bool   `json:"completed" firestore:"completed"`
+	CompletedByUID  string `json:"completedByUid" firestore:"completedByUid"`
+	CompletedByName string `json:"completedByName" firestore:"completedByName"`
+	CompletedAt     string `json:"completedAt" firestore:"completedAt"`
+}
+
+type KhatamTarget struct {
+	Active       bool                           `json:"active" firestore:"active"`
+	Title        string                         `json:"title" firestore:"title"`
+	StartDate    string                         `json:"startDate" firestore:"startDate"`
+	TargetDate   string                         `json:"targetDate" firestore:"targetDate"`
+	Notes        string                         `json:"notes,omitempty" firestore:"notes,omitempty"`
+	TotalJuz     int                            `json:"totalJuz" firestore:"totalJuz"`
+	CompletedJuz map[string]KhatamJuzCompletion `json:"completedJuz" firestore:"completedJuz"`
+	UpdatedBy    string                         `json:"updatedBy,omitempty" firestore:"updatedBy,omitempty"`
+	UpdatedAt    time.Time                      `json:"updatedAt" firestore:"updatedAt"`
 }
 
 type DeviceToken struct {
