@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -1409,8 +1410,40 @@ func (h *APIHandler) CreateJournal(c *gin.Context) {
 	j.AuthorUID = u.UID
 	j.AuthorName = u.DisplayName
 	j.CreatedAt = time.Now()
-	_ = h.store.SaveJournal(c.Request.Context(), c.Param("familyId"), &j, middleware.CurrentActor(c), "create")
+	if err := h.store.SaveJournal(c.Request.Context(), c.Param("familyId"), &j, middleware.CurrentActor(c), "create"); err != nil {
+		Fail(c, http.StatusInternalServerError, "SAVE_FAILED", err.Error())
+		return
+	}
 	Created(c, j)
+}
+func (h *APIHandler) UpdateJournal(c *gin.Context) {
+	var req domain.Journal
+	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Content) == "" {
+		Fail(c, http.StatusBadRequest, "INVALID_INPUT", "Isi jurnal wajib ditulis")
+		return
+	}
+	items, _ := h.store.ListJournals(c.Request.Context(), c.Param("familyId"), false)
+	for i := range items {
+		if items[i].ID == c.Param("id") {
+			if strings.TrimSpace(req.Title) != "" {
+				items[i].Title = strings.TrimSpace(req.Title)
+			}
+			items[i].Content = strings.TrimSpace(req.Content)
+			if strings.TrimSpace(req.Mood) != "" {
+				items[i].Mood = strings.TrimSpace(req.Mood)
+			}
+			if strings.TrimSpace(req.Date) != "" {
+				items[i].Date = strings.TrimSpace(req.Date)
+			}
+			if err := h.store.SaveJournal(c.Request.Context(), c.Param("familyId"), &items[i], middleware.CurrentActor(c), "update"); err != nil {
+				Fail(c, http.StatusInternalServerError, "UPDATE_FAILED", err.Error())
+				return
+			}
+			OK(c, items[i])
+			return
+		}
+	}
+	Fail(c, http.StatusNotFound, "NOT_FOUND", "Jurnal tidak ditemukan")
 }
 func (h *APIHandler) DeleteJournal(c *gin.Context) {
 	items, _ := h.store.ListJournals(c.Request.Context(), c.Param("familyId"), false)
@@ -1418,7 +1451,10 @@ func (h *APIHandler) DeleteJournal(c *gin.Context) {
 		if items[i].ID == c.Param("id") {
 			now := time.Now()
 			items[i].DeletedAt = &now
-			_ = h.store.SaveJournal(c.Request.Context(), c.Param("familyId"), &items[i], middleware.CurrentActor(c), "delete")
+			if err := h.store.SaveJournal(c.Request.Context(), c.Param("familyId"), &items[i], middleware.CurrentActor(c), "delete"); err != nil {
+				Fail(c, http.StatusInternalServerError, "DELETE_FAILED", err.Error())
+				return
+			}
 			OK(c, gin.H{"deleted": true})
 			return
 		}
@@ -1428,6 +1464,12 @@ func (h *APIHandler) DeleteJournal(c *gin.Context) {
 
 func (h *APIHandler) ListTimeline(c *gin.Context) {
 	items, _ := h.store.ListTimeline(c.Request.Context(), c.Param("familyId"), false)
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Date != items[j].Date {
+			return items[i].Date > items[j].Date
+		}
+		return items[i].CreatedAt.After(items[j].CreatedAt)
+	})
 	OK(c, items)
 }
 func (h *APIHandler) CreateTimeline(c *gin.Context) {
@@ -1440,10 +1482,43 @@ func (h *APIHandler) CreateTimeline(c *gin.Context) {
 	if t.Date == "" {
 		t.Date = time.Now().Format("2006-01-02")
 	}
+	if strings.TrimSpace(t.MilestoneType) == "" {
+		t.MilestoneType = "kenangan"
+	}
 	t.CreatedBy = middleware.CurrentUser(c).UID
 	t.CreatedAt = time.Now()
-	_ = h.store.SaveTimeline(c.Request.Context(), c.Param("familyId"), &t, middleware.CurrentActor(c), "create")
+	if err := h.store.SaveTimeline(c.Request.Context(), c.Param("familyId"), &t, middleware.CurrentActor(c), "create"); err != nil {
+		Fail(c, http.StatusInternalServerError, "SAVE_FAILED", err.Error())
+		return
+	}
 	Created(c, t)
+}
+func (h *APIHandler) UpdateTimeline(c *gin.Context) {
+	var req domain.TimelineItem
+	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Title) == "" {
+		Fail(c, http.StatusBadRequest, "INVALID_INPUT", "Judul momen wajib diisi")
+		return
+	}
+	items, _ := h.store.ListTimeline(c.Request.Context(), c.Param("familyId"), false)
+	for i := range items {
+		if items[i].ID == c.Param("id") {
+			items[i].Title = strings.TrimSpace(req.Title)
+			items[i].Story = strings.TrimSpace(req.Story)
+			if strings.TrimSpace(req.Date) != "" {
+				items[i].Date = strings.TrimSpace(req.Date)
+			}
+			if strings.TrimSpace(req.MilestoneType) != "" {
+				items[i].MilestoneType = strings.TrimSpace(req.MilestoneType)
+			}
+			if err := h.store.SaveTimeline(c.Request.Context(), c.Param("familyId"), &items[i], middleware.CurrentActor(c), "update"); err != nil {
+				Fail(c, http.StatusInternalServerError, "UPDATE_FAILED", err.Error())
+				return
+			}
+			OK(c, items[i])
+			return
+		}
+	}
+	Fail(c, http.StatusNotFound, "NOT_FOUND", "Momen tidak ditemukan")
 }
 func (h *APIHandler) DeleteTimeline(c *gin.Context) {
 	items, _ := h.store.ListTimeline(c.Request.Context(), c.Param("familyId"), false)
@@ -1451,7 +1526,10 @@ func (h *APIHandler) DeleteTimeline(c *gin.Context) {
 		if items[i].ID == c.Param("id") {
 			now := time.Now()
 			items[i].DeletedAt = &now
-			_ = h.store.SaveTimeline(c.Request.Context(), c.Param("familyId"), &items[i], middleware.CurrentActor(c), "delete")
+			if err := h.store.SaveTimeline(c.Request.Context(), c.Param("familyId"), &items[i], middleware.CurrentActor(c), "delete"); err != nil {
+				Fail(c, http.StatusInternalServerError, "DELETE_FAILED", err.Error())
+				return
+			}
 			OK(c, gin.H{"deleted": true})
 			return
 		}
@@ -1475,7 +1553,10 @@ func (h *APIHandler) CreateApproval(c *gin.Context) {
 	a.RequestedByName = u.DisplayName
 	a.Status = "pending"
 	a.CreatedAt = time.Now()
-	_ = h.store.SaveApproval(c.Request.Context(), c.Param("familyId"), &a, middleware.CurrentActor(c), "create")
+	if err := h.store.SaveApproval(c.Request.Context(), c.Param("familyId"), &a, middleware.CurrentActor(c), "create"); err != nil {
+		Fail(c, http.StatusInternalServerError, "SAVE_FAILED", err.Error())
+		return
+	}
 	Created(c, a)
 }
 func (h *APIHandler) DecideApproval(c *gin.Context) {
@@ -1497,8 +1578,25 @@ func (h *APIHandler) DecideApproval(c *gin.Context) {
 	a.DecidedBy = u.UID
 	a.DecidedByName = u.DisplayName
 	a.DecidedAt = &now
-	_ = h.store.SaveApproval(c.Request.Context(), c.Param("familyId"), a, middleware.CurrentActor(c), "update")
+	if err := h.store.SaveApproval(c.Request.Context(), c.Param("familyId"), a, middleware.CurrentActor(c), "update"); err != nil {
+		Fail(c, http.StatusInternalServerError, "UPDATE_FAILED", err.Error())
+		return
+	}
 	OK(c, a)
+}
+func (h *APIHandler) DeleteApproval(c *gin.Context) {
+	a, err := h.store.GetApproval(c.Request.Context(), c.Param("familyId"), c.Param("id"))
+	if err != nil {
+		Fail(c, http.StatusNotFound, "NOT_FOUND", "Pengajuan tidak ditemukan")
+		return
+	}
+	now := time.Now()
+	a.DeletedAt = &now
+	if err := h.store.SaveApproval(c.Request.Context(), c.Param("familyId"), a, middleware.CurrentActor(c), "delete"); err != nil {
+		Fail(c, http.StatusInternalServerError, "DELETE_FAILED", err.Error())
+		return
+	}
+	OK(c, gin.H{"deleted": true})
 }
 
 func (h *APIHandler) ListSplits(c *gin.Context) {
@@ -1509,17 +1607,18 @@ func (h *APIHandler) CreateSplit(c *gin.Context) {
 	var req struct {
 		Title       string `json:"title"`
 		TotalAmount int64  `json:"totalAmount"`
-		HusbandPct  int64  `json:"husbandPct"`
+		HusbandPct  *int64 `json:"husbandPct"`
 		Date        string `json:"date"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Title) == "" || req.TotalAmount <= 0 {
 		Fail(c, http.StatusBadRequest, "INVALID_INPUT", "Judul dan total biaya wajib diisi")
 		return
 	}
-	if req.HusbandPct <= 0 || req.HusbandPct > 100 {
-		req.HusbandPct = 50
+	husbandPct := int64(50)
+	if req.HusbandPct != nil && *req.HusbandPct >= 0 && *req.HusbandPct <= 100 {
+		husbandPct = *req.HusbandPct
 	}
-	husbandShare, wifeShare := service.CalculateSplit(req.TotalAmount, req.HusbandPct)
+	husbandShare, wifeShare := service.CalculateSplit(req.TotalAmount, husbandPct)
 	u := middleware.CurrentUser(c)
 	date := req.Date
 	if date == "" {
@@ -1537,7 +1636,10 @@ func (h *APIHandler) CreateSplit(c *gin.Context) {
 		Date:         date,
 		CreatedAt:    time.Now(),
 	}
-	_ = h.store.SaveSplit(c.Request.Context(), c.Param("familyId"), sp, middleware.CurrentActor(c), "create")
+	if err := h.store.SaveSplit(c.Request.Context(), c.Param("familyId"), sp, middleware.CurrentActor(c), "create"); err != nil {
+		Fail(c, http.StatusInternalServerError, "SAVE_FAILED", err.Error())
+		return
+	}
 	Created(c, sp)
 }
 func (h *APIHandler) SettleSplit(c *gin.Context) {
@@ -1547,8 +1649,25 @@ func (h *APIHandler) SettleSplit(c *gin.Context) {
 		return
 	}
 	sp.Settled = true
-	_ = h.store.SaveSplit(c.Request.Context(), c.Param("familyId"), sp, middleware.CurrentActor(c), "update")
+	if err := h.store.SaveSplit(c.Request.Context(), c.Param("familyId"), sp, middleware.CurrentActor(c), "update"); err != nil {
+		Fail(c, http.StatusInternalServerError, "UPDATE_FAILED", err.Error())
+		return
+	}
 	OK(c, sp)
+}
+func (h *APIHandler) DeleteSplit(c *gin.Context) {
+	sp, err := h.store.GetSplit(c.Request.Context(), c.Param("familyId"), c.Param("id"))
+	if err != nil {
+		Fail(c, http.StatusNotFound, "NOT_FOUND", "Split biaya tidak ditemukan")
+		return
+	}
+	now := time.Now()
+	sp.DeletedAt = &now
+	if err := h.store.SaveSplit(c.Request.Context(), c.Param("familyId"), sp, middleware.CurrentActor(c), "delete"); err != nil {
+		Fail(c, http.StatusInternalServerError, "DELETE_FAILED", err.Error())
+		return
+	}
+	OK(c, gin.H{"deleted": true})
 }
 
 // --- Praktis: AI, Scan, Import/Export, Search, Trash ---
@@ -1736,10 +1855,14 @@ func (h *APIHandler) PrivateSetupPIN(c *gin.Context) {
 		return
 	}
 	tok, err := h.private.SetupPIN(c.Request.Context(), middleware.CurrentUser(c).UID, req.PIN)
-	if err != nil {
-		Fail(c, http.StatusBadRequest, "PIN_SETUP_FAILED", err.Error())
-		return
-	}
+		if err != nil {
+			status := http.StatusInternalServerError
+			if strings.Contains(err.Error(), "sudah diatur") {
+				status = http.StatusConflict
+			}
+			Fail(c, status, "PIN_SETUP_FAILED", err.Error())
+			return
+		}
 	OK(c, gin.H{"sessionToken": tok})
 }
 
@@ -1754,6 +1877,27 @@ func (h *APIHandler) PrivateVerifyPIN(c *gin.Context) {
 	tok, err := h.private.VerifyPIN(c.Request.Context(), middleware.CurrentUser(c).UID, req.PIN)
 	if err != nil {
 		Fail(c, http.StatusUnauthorized, "PIN_INVALID", err.Error())
+		return
+	}
+	OK(c, gin.H{"sessionToken": tok})
+}
+
+func (h *APIHandler) PrivateChangePIN(c *gin.Context) {
+	var req struct {
+		CurrentPIN string `json:"currentPin"`
+		NewPIN     string `json:"newPin"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		Fail(c, http.StatusBadRequest, "INVALID_INPUT", "PIN saat ini dan PIN baru wajib diisi")
+		return
+	}
+	tok, err := h.private.ChangePIN(c.Request.Context(), middleware.CurrentUser(c).UID, req.CurrentPIN, req.NewPIN)
+	if err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(err.Error(), "salah") || strings.Contains(err.Error(), "terkunci") {
+			status = http.StatusUnauthorized
+		}
+		Fail(c, status, "PIN_CHANGE_FAILED", err.Error())
 		return
 	}
 	OK(c, gin.H{"sessionToken": tok})
@@ -1800,6 +1944,28 @@ func (h *APIHandler) CreatePrivateItem(c *gin.Context) {
 		return
 	}
 	Created(c, item)
+}
+
+func (h *APIHandler) UpdatePrivateItem(c *gin.Context) {
+	if !h.requirePrivateSession(c) {
+		return
+	}
+	var req struct {
+		Kind    string `json:"kind"`
+		Title   string `json:"title"`
+		Content string `json:"content"`
+		Amount  int64  `json:"amount"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		Fail(c, http.StatusBadRequest, "INVALID_INPUT", "Format catatan pribadi tidak valid")
+		return
+	}
+	item, err := h.private.UpdateItem(c.Request.Context(), middleware.CurrentUser(c).UID, c.Param("id"), req.Kind, req.Title, req.Content, req.Amount)
+	if err != nil {
+		Fail(c, http.StatusBadRequest, "UPDATE_FAILED", err.Error())
+		return
+	}
+	OK(c, item)
 }
 
 func (h *APIHandler) DeletePrivateItem(c *gin.Context) {

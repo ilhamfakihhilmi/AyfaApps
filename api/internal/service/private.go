@@ -59,7 +59,31 @@ func (s *PrivateService) SetupPIN(ctx context.Context, uid, pin string) (string,
 	if err != nil {
 		return "", err
 	}
+	if u.PINHash != "" {
+		return "", errors.New("PIN ruang pribadi sudah diatur. Gunakan menu Ganti PIN untuk mengubahnya.")
+	}
 	hash, err := crypto.HashPIN(pin)
+	if err != nil {
+		return "", err
+	}
+	u.PINHash = hash
+	u.PINFailedAttempts = 0
+	u.PINLockedUntil = nil
+	if err := s.store.SaveUser(ctx, u); err != nil {
+		return "", err
+	}
+	return crypto.SignPrivateSession(s.sessionSecret, uid, PrivateTTL), nil
+}
+
+func (s *PrivateService) ChangePIN(ctx context.Context, uid, currentPIN, newPIN string) (string, error) {
+	if _, err := s.VerifyPIN(ctx, uid, currentPIN); err != nil {
+		return "", err
+	}
+	hash, err := crypto.HashPIN(newPIN)
+	if err != nil {
+		return "", err
+	}
+	u, err := s.store.GetUser(ctx, uid)
 	if err != nil {
 		return "", err
 	}
@@ -147,6 +171,43 @@ func (s *PrivateService) CreateItem(ctx context.Context, uid, kind, title, conte
 		return nil, err
 	}
 	return item, nil
+}
+
+func (s *PrivateService) UpdateItem(ctx context.Context, uid, id, kind, title, content string, amount int64) (*domain.PrivateItem, error) {
+	if title == "" {
+		return nil, errors.New("judul wajib diisi")
+	}
+	if kind != "note" && kind != "wallet" && kind != "transaction" {
+		kind = "note"
+	}
+	items, err := s.store.ListPrivateItems(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	var target *domain.PrivateItem
+	for i := range items {
+		if items[i].ID == id {
+			target = &items[i]
+			break
+		}
+	}
+	if target == nil {
+		return nil, errors.New("catatan pribadi tidak ditemukan")
+	}
+	enc, err := crypto.EncryptAES256(s.encryptionKey, content)
+	if err != nil {
+		return nil, err
+	}
+	target.Kind = kind
+	target.Title = title
+	target.EncryptedPayload = enc
+	target.Content = content
+	target.Amount = amount
+	target.UpdatedAt = time.Now()
+	if err := s.store.SavePrivateItem(ctx, uid, target); err != nil {
+		return nil, err
+	}
+	return target, nil
 }
 
 func (s *PrivateService) DeleteItem(ctx context.Context, uid, id string) error {

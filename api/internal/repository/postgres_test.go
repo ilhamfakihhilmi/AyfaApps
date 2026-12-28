@@ -56,6 +56,73 @@ func TestPgMarshalReturnsJSONString(t *testing.T) {
 	}
 }
 
+func TestPGSecretFieldSerializationRoundTrip(t *testing.T) {
+	lockAt := time.Now().Add(10 * time.Minute).Truncate(time.Second)
+	u := &domain.User{
+		UID:               "u-secret",
+		Email:             "secret@ayfa.test",
+		DisplayName:       "Intan",
+		PINHash:           "$2a$10$hashpinvalue",
+		PasswordHash:      "$2a$10$hashpassvalue",
+		PINFailedAttempts: 3,
+		PINLockedUntil:    &lockAt,
+	}
+	// HTTP JSON must still hide secrets
+	pub, _ := json.Marshal(u)
+	if strings.Contains(string(pub), "hashpinvalue") || strings.Contains(string(pub), "hashpassvalue") {
+		t.Fatalf("HTTP JSON leaked secrets: %s", string(pub))
+	}
+	rawUser, err := marshalPGUser(u)
+	if err != nil {
+		t.Fatalf("marshalPGUser: %v", err)
+	}
+	gotUser, err := unmarshalPGUser([]byte(rawUser))
+	if err != nil {
+		t.Fatalf("unmarshalPGUser: %v", err)
+	}
+	if gotUser.PINHash != u.PINHash || gotUser.PasswordHash != u.PasswordHash || gotUser.PINFailedAttempts != 3 || !gotUser.HasPIN || gotUser.PINLockedUntil == nil {
+		t.Fatalf("user secret round-trip mismatch: %+v", gotUser)
+	}
+
+	pi := &domain.PrivateItem{
+		ID:               "prv-1",
+		UID:              "u-secret",
+		Kind:             "note",
+		Title:            "Kado",
+		EncryptedPayload: "ciphertext-b64",
+		Content:          "plaintext-must-not-persist",
+	}
+	rawPI, err := marshalPGPrivateItem(pi)
+	if err != nil {
+		t.Fatalf("marshalPGPrivateItem: %v", err)
+	}
+	if strings.Contains(rawPI, "plaintext-must-not-persist") {
+		t.Fatalf("plaintext content leaked into Postgres JSON: %s", rawPI)
+	}
+	gotPI, err := unmarshalPGPrivateItem([]byte(rawPI))
+	if err != nil {
+		t.Fatalf("unmarshalPGPrivateItem: %v", err)
+	}
+	if gotPI.EncryptedPayload != "ciphertext-b64" || gotPI.Content != "" {
+		t.Fatalf("private item round-trip mismatch: %+v", gotPI)
+	}
+
+	prefs := &domain.NotificationPreferences{
+		CaptureToken: "cap-secret-123",
+	}
+	rawPrefs, err := marshalPGNotifPrefs(prefs)
+	if err != nil {
+		t.Fatalf("marshalPGNotifPrefs: %v", err)
+	}
+	gotPrefs, err := unmarshalPGNotifPrefs([]byte(rawPrefs))
+	if err != nil {
+		t.Fatalf("unmarshalPGNotifPrefs: %v", err)
+	}
+	if gotPrefs.CaptureToken != "cap-secret-123" {
+		t.Fatalf("notif prefs captureToken mismatch: %+v", gotPrefs)
+	}
+}
+
 func TestPostgresStoreIntegration(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
 	if dsn == "" {

@@ -101,8 +101,10 @@ func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth
 	prvGrp.GET("/status", h.PrivateStatus)
 	prvGrp.POST("/pin/setup", h.PrivateSetupPIN)
 	prvGrp.POST("/pin/verify", h.PrivateVerifyPIN)
+	prvGrp.POST("/pin/change", h.PrivateChangePIN)
 	prvGrp.GET("/items", h.ListPrivateItems)
 	prvGrp.POST("/items", h.CreatePrivateItem)
+	prvGrp.PUT("/items/:id", h.UpdatePrivateItem)
 	prvGrp.DELETE("/items/:id", h.DeletePrivateItem)
 
 	// Family-scoped routes (verified membership)
@@ -192,19 +194,23 @@ func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth
 	famGrp.GET("/conversation-cards", h.ConversationCards)
 	famGrp.GET("/journals", h.ListJournals)
 	famGrp.POST("/journals", h.CreateJournal)
+	famGrp.PUT("/journals/:id", h.UpdateJournal)
 	famGrp.DELETE("/journals/:id", h.DeleteJournal)
 
 	famGrp.GET("/timeline", h.ListTimeline)
 	famGrp.POST("/timeline", h.CreateTimeline)
+	famGrp.PUT("/timeline/:id", h.UpdateTimeline)
 	famGrp.DELETE("/timeline/:id", h.DeleteTimeline)
 
 	famGrp.GET("/approvals", h.ListApprovals)
 	famGrp.POST("/approvals", h.CreateApproval)
 	famGrp.POST("/approvals/:id/decide", h.DecideApproval)
+	famGrp.DELETE("/approvals/:id", h.DeleteApproval)
 
 	famGrp.GET("/splits", h.ListSplits)
 	famGrp.POST("/splits", h.CreateSplit)
 	famGrp.POST("/splits/:id/settle", h.SettleSplit)
+	famGrp.DELETE("/splits/:id", h.DeleteSplit)
 
 	famGrp.POST("/ai/chat", h.AIChat)
 	famGrp.POST("/ai/voice-parse", h.ParseVoice)

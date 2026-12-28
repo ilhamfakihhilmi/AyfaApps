@@ -239,6 +239,90 @@ func pgMarshal(v any) (string, error) {
 	return string(b), nil
 }
 
+// Repository-only wrappers preserve secret fields marked json:"-" on domain structs
+// so HTTP responses never leak them while Postgres JSONB stores them reliably.
+type pgUserRecord struct {
+	domain.User
+	PasswordHash      string     `json:"passwordHash,omitempty"`
+	PINHash           string     `json:"pinHash,omitempty"`
+	PINFailedAttempts int        `json:"pinFailedAttempts,omitempty"`
+	PINLockedUntil    *time.Time `json:"pinLockedUntil,omitempty"`
+}
+
+func marshalPGUser(u *domain.User) (string, error) {
+	rec := pgUserRecord{
+		User:              *u,
+		PasswordHash:      u.PasswordHash,
+		PINHash:           u.PINHash,
+		PINFailedAttempts: u.PINFailedAttempts,
+		PINLockedUntil:    u.PINLockedUntil,
+	}
+	return pgMarshal(&rec)
+}
+
+func unmarshalPGUser(raw []byte) (domain.User, error) {
+	var rec pgUserRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return domain.User{}, err
+	}
+	u := rec.User
+	u.PasswordHash = rec.PasswordHash
+	u.PINHash = rec.PINHash
+	u.PINFailedAttempts = rec.PINFailedAttempts
+	u.PINLockedUntil = rec.PINLockedUntil
+	u.HasPIN = u.PINHash != ""
+	u.HasPassword = u.PasswordHash != ""
+	return u, nil
+}
+
+type pgPrivateItemRecord struct {
+	domain.PrivateItem
+	EncryptedPayload string `json:"encryptedPayload,omitempty"`
+}
+
+func marshalPGPrivateItem(item *domain.PrivateItem) (string, error) {
+	cp := *item
+	cp.Content = "" // never persist plaintext
+	rec := pgPrivateItemRecord{
+		PrivateItem:      cp,
+		EncryptedPayload: item.EncryptedPayload,
+	}
+	return pgMarshal(&rec)
+}
+
+func unmarshalPGPrivateItem(raw []byte) (domain.PrivateItem, error) {
+	var rec pgPrivateItemRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return domain.PrivateItem{}, err
+	}
+	item := rec.PrivateItem
+	item.EncryptedPayload = rec.EncryptedPayload
+	return item, nil
+}
+
+type pgNotifPrefsRecord struct {
+	domain.NotificationPreferences
+	CaptureToken string `json:"captureToken,omitempty"`
+}
+
+func marshalPGNotifPrefs(prefs *domain.NotificationPreferences) (string, error) {
+	rec := pgNotifPrefsRecord{
+		NotificationPreferences: *prefs,
+		CaptureToken:            prefs.CaptureToken,
+	}
+	return pgMarshal(&rec)
+}
+
+func unmarshalPGNotifPrefs(raw []byte) (domain.NotificationPreferences, error) {
+	var rec pgNotifPrefsRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return domain.NotificationPreferences{}, err
+	}
+	prefs := rec.NotificationPreferences
+	prefs.CaptureToken = rec.CaptureToken
+	return prefs, nil
+}
+
 func (s *PostgresStore) publish(familyID, collection, action string, actor *domain.Member, summary string) {
 	actorUID, actorName := "", "Sistem"
 	if actor != nil {
@@ -421,12 +505,10 @@ func (s *PostgresStore) GetUser(ctx context.Context, uid string) (*domain.User, 
 	if err != nil {
 		return nil, pgMapErr(err)
 	}
-	var u domain.User
-	if err := json.Unmarshal(raw, &u); err != nil {
+	u, err := unmarshalPGUser(raw)
+	if err != nil {
 		return nil, err
 	}
-	u.HasPIN = u.PINHash != ""
-	u.HasPassword = u.PasswordHash != ""
 	s.cacheMu.Lock()
 	s.userCache[uid] = cachedUser{user: u, expiresAt: time.Now().Add(postgresCacheTTL)}
 	s.cacheMu.Unlock()
@@ -440,12 +522,10 @@ func (s *PostgresStore) GetUserByEmail(ctx context.Context, email string) (*doma
 	if err != nil {
 		return nil, pgMapErr(err)
 	}
-	var u domain.User
-	if err := json.Unmarshal(raw, &u); err != nil {
+	u, err := unmarshalPGUser(raw)
+	if err != nil {
 		return nil, err
 	}
-	u.HasPIN = u.PINHash != ""
-	u.HasPassword = u.PasswordHash != ""
 	return &u, nil
 }
 
@@ -454,7 +534,7 @@ func (s *PostgresStore) SaveUser(ctx context.Context, user *domain.User) error {
 	cp.Email = strings.ToLower(strings.TrimSpace(cp.Email))
 	cp.HasPIN = cp.PINHash != ""
 	cp.HasPassword = cp.PasswordHash != ""
-	raw, err := pgMarshal(&cp)
+	raw, err := marshalPGUser(&cp)
 	if err != nil {
 		return err
 	}
@@ -1530,14 +1610,14 @@ func (s *PostgresStore) GetNotificationPrefs(ctx context.Context, uid string) (*
 	if err != nil {
 		return nil, pgMapErr(err)
 	}
-	var prefs domain.NotificationPreferences
-	if err := json.Unmarshal(raw, &prefs); err != nil {
+	prefs, err := unmarshalPGNotifPrefs(raw)
+	if err != nil {
 		return nil, err
 	}
 	return &prefs, nil
 }
 func (s *PostgresStore) SaveNotificationPrefs(ctx context.Context, uid string, prefs *domain.NotificationPreferences) error {
-	raw, err := pgMarshal(prefs)
+	raw, err := marshalPGNotifPrefs(prefs)
 	if err != nil {
 		return err
 	}
@@ -1662,8 +1742,8 @@ func (s *PostgresStore) ListPrivateItems(ctx context.Context, uid string) ([]dom
 		if err := rows.Scan(&raw); err != nil {
 			return nil, err
 		}
-		var item domain.PrivateItem
-		if err := json.Unmarshal(raw, &item); err != nil {
+		item, err := unmarshalPGPrivateItem(raw)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, item)
@@ -1677,7 +1757,7 @@ func (s *PostgresStore) SavePrivateItem(ctx context.Context, uid string, item *d
 	if cp.CreatedAt.IsZero() {
 		cp.CreatedAt = time.Now()
 	}
-	raw, err := pgMarshal(&cp)
+	raw, err := marshalPGPrivateItem(&cp)
 	if err != nil {
 		return err
 	}
