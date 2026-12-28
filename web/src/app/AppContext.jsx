@@ -393,7 +393,7 @@ export function AppProvider({ children }) {
   const toggleSimpleMode = useCallback(async () => {
     const next = !simpleMode;
     setSimpleMode(next);
-    toast(next ? 'Mode Simpel diaktifkan' : 'Mode Lengkap diaktifkan', 'info');
+    toast(next ? 'Mode Simpel aktif — fokus transaksi' : 'Mode Lengkap diaktifkan', 'info');
     if (user) {
       api.put('/me/preferences', { simpleMode: next }).catch(() => {});
     }

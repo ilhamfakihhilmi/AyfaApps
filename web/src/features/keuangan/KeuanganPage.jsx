@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { Target, Wrench } from 'lucide-react';
+import { useApp } from '../../app/AppContext';
 import { TransactionsTab } from './TransactionsTab';
 import { WalletsTab } from './WalletsTab';
 import { BudgetsTab } from './BudgetsTab';
@@ -19,11 +20,22 @@ const TABS = [
   { id: 'laporan', label: 'Laporan' },
 ];
 
+const SIMPLE_TAB_IDS = new Set(['transaksi', 'wallet', 'laporan']);
+
 export function KeuanganPage() {
+  const { simpleMode } = useApp();
   const [params, setParams] = useSearchParams();
-  const initial = TABS.some((t) => t.id === params.get('tab')) ? params.get('tab') : 'transaksi';
+  const visibleTabs = simpleMode ? TABS.filter((t) => SIMPLE_TAB_IDS.has(t.id)) : TABS;
+  const initial = visibleTabs.some((t) => t.id === params.get('tab')) ? params.get('tab') : 'transaksi';
   const [active, setActive] = useState(initial);
   const [scrolled, setScrolled] = useState(false);
+
+  useEffect(() => {
+    if (simpleMode && !SIMPLE_TAB_IDS.has(active)) {
+      setActive('transaksi');
+      setParams({ tab: 'transaksi' }, { replace: true });
+    }
+  }, [simpleMode, active, setParams]);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24);
@@ -62,10 +74,11 @@ export function KeuanganPage() {
             </h1>
             {!scrolled && (
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                Buku Keluarga & Buku Usaha terintegrasi
+                {simpleMode ? 'Fokus pencatatan & saldo transaksi' : 'Buku Keluarga & Buku Usaha terintegrasi'}
               </p>
             )}
           </div>
+          {!simpleMode && (
           <div className="flex items-center gap-1.5 shrink-0">
             <Link
               to="/goal"
@@ -80,11 +93,12 @@ export function KeuanganPage() {
               <Wrench className="w-3.5 h-3.5" /> Ekspor
             </Link>
           </div>
+          )}
         </div>
 
         {/* Scrollable Pill Tabs */}
         <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5" role="tablist" aria-label="Menu Keuangan">
-          {TABS.map((t) => (
+          {visibleTabs.map((t) => (
             <button
               key={t.id}
               role="tab"

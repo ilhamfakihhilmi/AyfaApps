@@ -45,9 +45,22 @@ test('disabling hideEmpty reveals empty enabled sections', () => {
   assert.equal(shouldShowBerandaSection('upcomingEvents', prefs, counts, false), true);
 });
 
-test('simpleMode still hides agenda and activities even when hideEmpty is false', () => {
-  const counts = { upcomingEvents: 2, recentActivities: 5 };
+test('simpleMode shows only monthlySummary and recentActivities even when hideEmpty is false', () => {
+  const counts = {
+    monthlySummary: 1,
+    upcomingBills: 2,
+    goals: 2,
+    upcomingEvents: 2,
+    recentActivities: 5,
+  };
   const prefs = normalizeBerandaPrefs({ hideEmpty: false });
+  assert.equal(shouldShowBerandaSection('monthlySummary', prefs, counts, true), true);
+  assert.equal(shouldShowBerandaSection('recentActivities', prefs, counts, true), true);
+
+  assert.equal(shouldShowBerandaSection('shortcuts', prefs, counts, true), false);
+  assert.equal(shouldShowBerandaSection('siKecil', prefs, counts, true), false);
+  assert.equal(shouldShowBerandaSection('ibadah', prefs, counts, true), false);
+  assert.equal(shouldShowBerandaSection('upcomingBills', prefs, counts, true), false);
+  assert.equal(shouldShowBerandaSection('goals', prefs, counts, true), false);
   assert.equal(shouldShowBerandaSection('upcomingEvents', prefs, counts, true), false);
-  assert.equal(shouldShowBerandaSection('recentActivities', prefs, counts, true), false);
 });

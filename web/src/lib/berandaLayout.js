@@ -79,10 +79,12 @@ export function getSectionItemCounts(dash) {
   };
 }
 
+export const SIMPLE_MODE_SECTIONS = new Set(['monthlySummary', 'recentActivities']);
+
 export function shouldShowBerandaSection(sectionId, prefs, counts, simpleMode = false) {
   const norm = normalizeBerandaPrefs(prefs);
   if (!norm.visible[sectionId]) return false;
-  if (simpleMode && (sectionId === 'upcomingEvents' || sectionId === 'recentActivities')) {
+  if (simpleMode && !SIMPLE_MODE_SECTIONS.has(sectionId)) {
     return false;
   }
   const meta = BERANDA_SECTION_CATALOG.find((s) => s.id === sectionId);

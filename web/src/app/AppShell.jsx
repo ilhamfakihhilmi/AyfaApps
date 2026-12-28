@@ -38,6 +38,11 @@ const NAV_ITEMS = [
   { to: '/berdua', label: 'Berdua', icon: Heart },
 ];
 
+const SIMPLE_NAV_ITEMS = [
+  { to: '/', label: 'Beranda', icon: Home, end: true },
+  { to: '/keuangan', label: 'Transaksi', icon: Wallet },
+];
+
 export function AppShell() {
   const {
     user,
@@ -69,6 +74,15 @@ export function AppShell() {
 
   // Keep foreground prayer notifications & short adzan audio scheduled on any page
   useIbadahData({ syncTimers: true });
+
+  // Keep navigation focused on transactions when Simple Mode is active
+  useEffect(() => {
+    if (!simpleMode) return;
+    const p = location.pathname;
+    if (p !== '/' && p !== '/keuangan' && p !== '/praktis') {
+      navigate('/keuangan', { replace: true });
+    }
+  }, [simpleMode, location.pathname, navigate]);
 
   // Handle taps on Capacitor native local notifications
   useEffect(() => {
@@ -284,26 +298,30 @@ export function AppShell() {
           </div>
 
           <div className="flex items-center gap-0.5 shrink-0">
-            <button
-              onClick={() => navigate('/praktis?tab=cari')}
-              aria-label="Cari & Alat Praktis"
-              className="touch-target flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-dark-border"
-            >
-              <Search className="w-4.5 h-4.5 w-[18px] h-[18px]" />
-            </button>
-            <button
-              onClick={() => navigate('/si-kecil?openNotif=1')}
-              aria-label={`Notifikasi${unreadNotifCount > 0 ? ` (${unreadNotifCount} baru)` : ''}`}
-              title="Pusat Notifikasi Si Kecil"
-              className="relative touch-target flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-dark-border"
-            >
-              <Bell className="w-[18px] h-[18px]" />
-              {unreadNotifCount > 0 && (
-                <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-coral text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums leading-none">
-                  {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
-                </span>
-              )}
-            </button>
+            {!simpleMode && (
+              <>
+                <button
+                  onClick={() => navigate('/praktis?tab=cari')}
+                  aria-label="Cari & Alat Praktis"
+                  className="touch-target flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-dark-border"
+                >
+                  <Search className="w-[18px] h-[18px]" />
+                </button>
+                <button
+                  onClick={() => navigate('/si-kecil?openNotif=1')}
+                  aria-label={`Notifikasi${unreadNotifCount > 0 ? ` (${unreadNotifCount} baru)` : ''}`}
+                  title="Pusat Notifikasi Si Kecil"
+                  className="relative touch-target flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-dark-border"
+                >
+                  <Bell className="w-[18px] h-[18px]" />
+                  {unreadNotifCount > 0 && (
+                    <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-coral text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums leading-none">
+                      {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
+                    </span>
+                  )}
+                </button>
+              </>
+            )}
             <button
               onClick={toggleSimpleMode}
               title={simpleMode ? 'Matikan Mode Simpel' : 'Aktifkan Mode Simpel'}
@@ -325,6 +343,23 @@ export function AppShell() {
             </button>
           </div>
         </div>
+
+        {simpleMode && (
+          <div className="bg-coral-soft/80 dark:bg-coral/20 border-t border-coral/20">
+            <div className="max-w-3xl mx-auto px-3.5 sm:px-5 py-1.5 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-coral-dark dark:text-coral truncate">
+                Mode Simpel • Fokus Transaksi
+              </span>
+              <button
+                type="button"
+                onClick={toggleSimpleMode}
+                className="shrink-0 text-[11px] font-extrabold text-teal-deep dark:text-teal-200 underline underline-offset-2"
+              >
+                Mode Lengkap
+              </button>
+            </div>
+          </div>
+        )}
 
         {(!isOnline || offlineCount > 0) && (
           <div className="bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-200 text-[11px] font-semibold px-4 py-1.5 text-center flex items-center justify-center gap-1.5">
@@ -396,8 +431,8 @@ export function AppShell() {
         aria-label="Navigasi utama"
         className="fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-dark-card/95 backdrop-blur-md border-t border-slate-200/80 dark:border-dark-border shadow-nav pb-safe"
       >
-        <div className="max-w-3xl mx-auto grid grid-cols-5 px-1 pt-1.5">
-          {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
+        <div className={`max-w-3xl mx-auto grid ${simpleMode ? 'grid-cols-2' : 'grid-cols-5'} px-1 pt-1.5`}>
+          {(simpleMode ? SIMPLE_NAV_ITEMS : NAV_ITEMS).map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to}
               to={to}

@@ -9,7 +9,9 @@ import {
   CalendarClock,
   Camera,
   ChevronRight,
+  Mic,
   MoonStar,
+  Plus,
   ReceiptText,
   SlidersHorizontal,
   Sparkles,
@@ -36,7 +38,7 @@ import {
 } from '../../lib/berandaLayout';
 
 export function BerandaPage() {
-  const { user, familyId, simpleMode, toast } = useApp();
+  const { user, familyId, simpleMode, setQuickAddOpen, setQuickAddAutoVoice, toast } = useApp();
   const queryClient = useQueryClient();
   const month = currentMonthKey();
   const [payingBill, setPayingBill] = useState(null);
@@ -127,6 +129,32 @@ export function BerandaPage() {
     <div className="space-y-5">
       {/* Customizable Hero Card: Photo, Weather & Chosen Financial Widgets */}
       <HomeHeroCard dash={dash} />
+
+      {/* Simple Mode Quick Transaction Actions */}
+      {simpleMode && (
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setQuickAddAutoVoice(false);
+              setQuickAddOpen(true);
+            }}
+            className="min-h-[48px] px-3 rounded-2xl bg-teal-deep text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-soft active:scale-[0.98] transition-transform"
+          >
+            <Plus className="w-4 h-4 stroke-[2.5]" /> Catat Transaksi
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setQuickAddAutoVoice(true);
+              setQuickAddOpen(true);
+            }}
+            className="min-h-[48px] px-3 rounded-2xl bg-coral-soft dark:bg-coral/20 text-coral-dark dark:text-coral border border-coral/25 text-xs font-extrabold flex items-center justify-center gap-2 shadow-soft active:scale-[0.98] transition-transform"
+          >
+            <Mic className="w-4 h-4" /> Catat Suara AI
+          </button>
+        </div>
+      )}
 
       {/* Shortcuts */}
       {show('shortcuts') && (
@@ -472,6 +500,7 @@ export function BerandaPage() {
       )}
 
       {/* Beranda Visibility Settings Trigger */}
+      {!simpleMode && (
       <div className="flex justify-center pt-1 pb-2">
         <button
           type="button"
@@ -487,6 +516,7 @@ export function BerandaPage() {
           )}
         </button>
       </div>
+      )}
 
       {/* Beranda Visibility Settings Sheet */}
       <BottomSheet open={layoutSheetOpen} onClose={() => setLayoutSheetOpen(false)} title="Atur Tampilan Beranda">
