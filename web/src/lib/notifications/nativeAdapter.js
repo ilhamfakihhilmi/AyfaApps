@@ -63,7 +63,7 @@ export function createNativeNotificationAdapter({ plugin: pluginOverride = null 
         {
           id: ANDROID_PRAYER_CHANNEL_REGULAR,
           name: 'Waktu Sholat (Adzan)',
-          description: 'Pengingat waktu sholat dengan suara adzan singkat (14 detik).',
+          description: 'Pengingat waktu sholat dengan Takbir pembuka adzan singkat (10,7 detik).',
           sound: 'adzan_short',
           importance: 5,
           visibility: 1,
@@ -72,7 +72,7 @@ export function createNativeNotificationAdapter({ plugin: pluginOverride = null 
         {
           id: ANDROID_PRAYER_CHANNEL_SUBUH,
           name: 'Waktu Sholat Subuh (Adzan Subuh)',
-          description: 'Pengingat waktu Subuh dengan suara khusus Subuh (16 detik).',
+          description: 'Pengingat waktu Subuh dengan Takbir pembuka bernuansa tenang (16,2 detik).',
           sound: 'adzan_subuh',
           importance: 5,
           visibility: 1,

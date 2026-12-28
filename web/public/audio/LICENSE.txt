@@ -1,20 +1,23 @@
-Lisensi Audio Pengingat Waktu Sholat AyFa
-=========================================
+Lisensi Audio Adzan Singkat AyFa
+================================
 
-File:
-- adzan-short.wav (~14 detik) — Penanda waktu sholat Dzuhur, Ashar, Maghrib, Isya (tangga nada Hijaz)
-- adzan-subuh.wav (~16 detik) — Penanda waktu sholat Subuh yang lebih lembut (tangga nada Saba)
-
-Lisensi:
-CC0 1.0 Universal (Public Domain Dedication)
+Kedua file merupakan rekaman suara muadzin asli (bagian awal Takbir pembuka
+"Allahu Akbar, Allahu Akbar" saja, durasi di bawah 30 detik) dari Wikimedia
+Commons berlisensi CC0 1.0 Universal (Public Domain Dedication):
 https://creativecommons.org/publicdomain/zero/1.0/
 
-Keterangan:
-Kedua file audio disintesis secara orisinal untuk aplikasi AyFa sebagai penanda
-adzan singkat (< 30 detik) tanpa hak cipta pihak ketiga, aman untuk dibundel
-di PWA maupun paket aplikasi native Capacitor (Android/iOS).
+1. adzan-short.wav (10,7 detik — Dzuhur, Ashar, Maghrib, Isya)
+   - Isi: 2x Takbir pembuka "Allahu Akbar, Allahu Akbar" (dipotong 0,50s–11,20s)
+   - Muadzin / Kontributor: Aaqib Azeez (diunggah oleh Atcovi)
+   - Sumber: https://commons.wikimedia.org/wiki/File:The_Adhan_-_Muslim_Call_to_Prayer_-_Aaqib_Azeez.mp3
+   - Lisensi: CC0 1.0 Universal (Public Domain Dedication)
 
-Catatan Kustomisasi:
-Jika pemilik aplikasi ingin mengganti dengan rekaman adzan vokal < 30 detik
-yang berlisensi jelas (mis. domain publik / CC0), cukup ganti kedua file ini
-dengan nama yang sama (format WAV/MP3/CAF untuk iOS bundle).
+2. adzan-subuh.wav (16,2 detik — khusus Subuh)
+   - Isi: 1x Takbir pembuka "Allahu Akbar, Allahu Akbar" bernuansa tenang (dipotong 0,80s–17,00s)
+   - Kontributor: Adam-synagda
+   - Sumber: https://commons.wikimedia.org/wiki/File:Beautiful_adhan.ogg
+   - Lisensi: CC0 1.0 Universal (Public Domain Dedication)
+
+Spesifikasi teknis:
+- Format: WAV 16-bit PCM, Mono, 22050 Hz (loudness-normalized dengan fade-in/out halus)
+- Kompatibel untuk Web PWA, Android Capacitor (res/raw), dan iOS UNNotificationSound.

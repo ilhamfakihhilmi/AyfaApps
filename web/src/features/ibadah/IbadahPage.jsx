@@ -578,7 +578,7 @@ export function IbadahPage() {
               <div>
                 <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100">Audio Adzan Singkat</h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Durasi di bawah 30 detik • Versi khusus Subuh lebih lembut
+                  Suara muadzin asli • Bagian Takbir pembuka saja (&lt; 30 detik)
                 </p>
               </div>
               <Badge tone="sage">CC0 1.0</Badge>
@@ -586,10 +586,10 @@ export function IbadahPage() {
             <div className="grid grid-cols-2 gap-2">
               <Button
                 variant="soft"
-                onClick={() => playAdzan({ isSubuh: false, prayerLabel: 'Tes Adzan Biasa (14 dtk)' })}
+                onClick={() => playAdzan({ isSubuh: false, prayerLabel: 'Tes Adzan Biasa (11 dtk)' })}
                 className="text-xs min-h-[42px]"
               >
-                <Play className="w-3.5 h-3.5" /> Tes Adzan (14d)
+                <Play className="w-3.5 h-3.5" /> Tes Adzan (11d)
               </Button>
               <Button
                 variant="soft"
@@ -603,7 +603,7 @@ export function IbadahPage() {
               <Square className="w-3.5 h-3.5" /> Stop Audio
             </Button>
             <p className="text-[10px] text-slate-400 leading-relaxed">
-              Lisensi: <strong>CC0 1.0 Universal (Public Domain)</strong> — file <code>/audio/adzan-short.wav</code> (14s) &amp; <code>/audio/adzan-subuh.wav</code> (16s), disintesis orisinal untuk AyFa. Saat PWA tertutup, push dikirim via FCM/Web Push dengan suara bawaan perangkat.
+              Sumber &amp; Lisensi: <strong>CC0 1.0 Universal (Public Domain)</strong> via Wikimedia Commons — Takbir pembuka <code>adzan-short.wav</code> (10,7s, Aaqib Azeez) &amp; <code>adzan-subuh.wav</code> (16,2s, Adam-synagda). Saat PWA tertutup, push dikirim via FCM/Web Push dengan suara bawaan perangkat.
             </p>
           </Card>
 
