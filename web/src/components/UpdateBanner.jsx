@@ -1,7 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { RefreshCw, Sparkles, X } from 'lucide-react';
-import { APP_VERSION, applyAppUpdate, checkForAppUpdate } from '../lib/appVersion';
+import {
+  APP_VERSION,
+  BUILD_ID,
+  applyAppUpdate,
+  checkForAppUpdate,
+  clearJustUpdatedBuildIfMatched,
+  getDismissedUpdateBuild,
+  getJustUpdatedBuild,
+  markUpdateBuildDismissed,
+  shouldShowUpdateBanner,
+} from '../lib/appVersion';
 
 const CHECK_THROTTLE_MS = 5 * 60 * 1000;
 
@@ -10,19 +20,34 @@ export function UpdateBanner() {
   const [dismissed, setDismissed] = useState(false);
   const [applying, setApplying] = useState(false);
   const lastCheckRef = useRef(0);
+  const applyingRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
+    clearJustUpdatedBuildIfMatched();
 
     const runCheck = async (force = false) => {
+      if (applyingRef.current) return;
       const now = Date.now();
       if (!force && now - lastCheckRef.current < CHECK_THROTTLE_MS) return;
       lastCheckRef.current = now;
       const res = await checkForAppUpdate();
-      if (cancelled) return;
-      if (res.ok && res.hasUpdate) {
+      if (cancelled || applyingRef.current) return;
+      if (
+        res.ok &&
+        shouldShowUpdateBanner({
+          currentBuildId: BUILD_ID,
+          currentVersion: APP_VERSION,
+          latestBuildId: res.latestBuildId,
+          latestVersion: res.latestVersion,
+          dismissedBuildId: getDismissedUpdateBuild(),
+          justUpdatedBuildId: getJustUpdatedBuild(),
+        })
+      ) {
         setUpdateInfo(res);
         setDismissed(false);
+      } else if (res.ok) {
+        setUpdateInfo(null);
       }
     };
 
@@ -38,9 +63,8 @@ export function UpdateBanner() {
     document.addEventListener('visibilitychange', onVis);
 
     const onControllerChange = () => {
-      if (!cancelled) {
-        setUpdateInfo((prev) => prev || { latestVersion: APP_VERSION, hasUpdate: true });
-        setDismissed(false);
+      if (!cancelled && !applyingRef.current) {
+        runCheck(true);
       }
     };
     navigator.serviceWorker?.addEventListener?.('controllerchange', onControllerChange);
@@ -54,8 +78,14 @@ export function UpdateBanner() {
   }, []);
 
   const handleApply = async () => {
+    applyingRef.current = true;
     setApplying(true);
-    await applyAppUpdate();
+    await applyAppUpdate(updateInfo?.latestBuildId || '');
+  };
+
+  const handleDismiss = () => {
+    markUpdateBuildDismissed(updateInfo?.latestBuildId || '');
+    setDismissed(true);
   };
 
   return (
@@ -92,12 +122,12 @@ export function UpdateBanner() {
               className="min-h-[34px] px-3 rounded-xl bg-white text-teal-deep text-[11px] font-extrabold flex items-center gap-1 hover:bg-cream transition-colors disabled:opacity-70"
             >
               <RefreshCw className={`w-3 h-3 ${applying ? 'animate-spin' : ''}`} />
-              Perbarui
+              {applying ? 'Memperbarui...' : 'Perbarui'}
             </button>
             <button
               type="button"
               aria-label="Tutup pemberitahuan update"
-              onClick={() => setDismissed(true)}
+              onClick={handleDismiss}
               className="w-7 h-7 rounded-lg flex items-center justify-center text-white/75 hover:text-white"
             >
               <X className="w-3.5 h-3.5" />

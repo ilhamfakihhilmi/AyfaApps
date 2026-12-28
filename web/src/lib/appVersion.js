@@ -68,14 +68,123 @@ export async function checkForAppUpdate() {
   }
 }
 
-export async function applyAppUpdate() {
+const DISMISSED_UPDATE_KEY = 'ayfa_dismissed_update_build';
+const JUST_UPDATED_KEY = 'ayfa_just_updated_build';
+
+export function shouldShowUpdateBanner({
+  currentBuildId = BUILD_ID,
+  currentVersion = APP_VERSION,
+  latestBuildId = '',
+  latestVersion = '',
+  dismissedBuildId = '',
+  justUpdatedBuildId = '',
+} = {}) {
+  if (!currentBuildId || currentBuildId === 'dev') return false;
+  const hasNewBuild = Boolean(
+    (latestBuildId && latestBuildId !== currentBuildId) ||
+    (latestVersion && latestVersion !== currentVersion)
+  );
+  if (!hasNewBuild) return false;
+  if (latestBuildId && (dismissedBuildId === latestBuildId || justUpdatedBuildId === latestBuildId)) {
+    return false;
+  }
+  return true;
+}
+
+export function getDismissedUpdateBuild() {
+  try {
+    return sessionStorage.getItem(DISMISSED_UPDATE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function markUpdateBuildDismissed(buildId) {
+  if (!buildId) return;
+  try {
+    sessionStorage.setItem(DISMISSED_UPDATE_KEY, String(buildId));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getJustUpdatedBuild() {
+  try {
+    return sessionStorage.getItem(JUST_UPDATED_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function clearJustUpdatedBuildIfMatched() {
+  const justUpdated = getJustUpdatedBuild();
+  if (justUpdated && justUpdated === BUILD_ID) {
+    try {
+      sessionStorage.removeItem(JUST_UPDATED_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }
+}
+
+function waitForNewServiceWorker(reg, timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    const candidate = reg?.waiting || reg?.installing;
+    if (!candidate) {
+      resolve();
+      return;
+    }
+
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      navigator.serviceWorker?.removeEventListener?.('controllerchange', onControllerChange);
+      resolve();
+    };
+
+    const timer = setTimeout(finish, timeoutMs);
+    const onControllerChange = () => finish();
+    navigator.serviceWorker?.addEventListener?.('controllerchange', onControllerChange);
+
+    const handleWorkerState = (worker) => {
+      if (!worker) return;
+      if (worker.state === 'activated') {
+        finish();
+        return;
+      }
+      if (worker.state === 'installed') {
+        worker.postMessage({ type: 'SKIP_WAITING' });
+      }
+      worker.addEventListener('statechange', () => {
+        if (worker.state === 'installed') {
+          worker.postMessage({ type: 'SKIP_WAITING' });
+        } else if (worker.state === 'activated' || worker.state === 'redundant') {
+          finish();
+        }
+      });
+    };
+
+    handleWorkerState(candidate);
+  });
+}
+
+export async function applyAppUpdate(targetBuildId = '') {
+  if (targetBuildId) {
+    try {
+      sessionStorage.setItem(JUST_UPDATED_KEY, String(targetBuildId));
+    } catch {
+      // ignore storage errors
+    }
+  }
   try {
     if (typeof navigator !== 'undefined' && navigator.serviceWorker) {
       const reg = await navigator.serviceWorker.getRegistration();
-      if (reg?.waiting) {
-        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      if (reg) {
+        await reg.update().catch(() => {});
+        await waitForNewServiceWorker(reg, 8000);
       }
-      await reg?.update().catch(() => {});
     }
     if (typeof caches !== 'undefined') {
       await caches.delete('ayfa-api-cache').catch(() => {});
