@@ -117,6 +117,8 @@ func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth
 
 	famGrp.GET("/dashboard", h.Dashboard)
 	famGrp.GET("/reports", h.Reports)
+	famGrp.GET("/reports/advice", h.GetFinancialAdvice)
+	famGrp.POST("/ai/financial-advice", h.GenerateFinancialAdvice)
 
 	famGrp.GET("/wallets", h.ListWallets)
 	famGrp.POST("/wallets", h.CreateWallet)

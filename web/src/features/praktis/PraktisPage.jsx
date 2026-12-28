@@ -87,6 +87,18 @@ export function PraktisPage() {
 
   useEffect(() => () => chatSpeechRef.current?.abort(), []);
 
+  useEffect(() => {
+    const prefill = params.get('prompt');
+    if (prefill) {
+      setActive('ai');
+      setAiSubTab('chat');
+      setChatInput(prefill);
+      const next = new URLSearchParams(params);
+      next.delete('prompt');
+      setParams(next, { replace: true });
+    }
+  }, [params, setParams]);
+
   const toggleChatVoice = () => {
     if (chatListening) {
       chatSpeechRef.current?.stop();

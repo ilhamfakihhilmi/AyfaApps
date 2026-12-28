@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/xuri/excelize/v2"
@@ -26,6 +27,8 @@ type ReceiptLLMFunc func(ctx context.Context, in ReceiptInput, wallets []domain.
 
 type VoiceLLMFunc func(ctx context.Context, in VoiceParseInput, famCtx VoiceFamilyContext) (*VoiceRawOutput, string, error)
 
+type AdvisorLLMFunc func(ctx context.Context, metrics FinancialAdviceMetrics, rules []AdvisorInsightItem) (*AIAdvisorContent, error)
+
 type ToolsService struct {
 	store        repository.Store
 	finance      *FinanceService
@@ -34,6 +37,9 @@ type ToolsService struct {
 	waRecapLLM   WARecapLLMFunc
 	receiptLLM   ReceiptLLMFunc
 	voiceLLM     VoiceLLMFunc
+	advisorLLM   AdvisorLLMFunc
+	advisorMu    sync.RWMutex
+	advisorCache map[string]cachedAIAdvice
 }
 
 func NewToolsService(store repository.Store, finance *FinanceService, geminiAPIKey string) *ToolsService {
@@ -42,7 +48,12 @@ func NewToolsService(store repository.Store, finance *FinanceService, geminiAPIK
 		finance:      finance,
 		geminiAPIKey: strings.TrimSpace(geminiAPIKey),
 		geminiModel:  "gemini-2.5-flash",
+		advisorCache: make(map[string]cachedAIAdvice),
 	}
+}
+
+func (s *ToolsService) SetAdvisorLLM(fn AdvisorLLMFunc) {
+	s.advisorLLM = fn
 }
 
 func (s *ToolsService) SetGeminiModel(model string) {

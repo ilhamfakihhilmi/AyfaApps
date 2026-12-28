@@ -1,16 +1,24 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Bar, BarChart, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { BarChart3 } from 'lucide-react';
+import { BarChart3, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useApp } from '../../app/AppContext';
 import { api } from '../../lib/api';
 import { currentMonthKey, formatMonthLabel, formatRupiah } from '../../lib/format';
 import { Card, EmptyState, ErrorState, Skeleton } from '../../components/UI';
+import { FinancialAdviceCard } from './FinancialAdviceCard';
 
 const COLORS = ['#0F4C5C', '#E07A5F', '#5E8C6A', '#D9A05B', '#3B82A6', '#8B6D8D'];
 
+function shiftMonthKey(ym, delta) {
+  const [y, m] = String(ym || currentMonthKey()).split('-').map(Number);
+  const d = new Date(y, (m || 1) - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
 export function ReportsTab() {
   const { familyId } = useApp();
-  const month = currentMonthKey();
+  const [month, setMonth] = useState(() => currentMonthKey());
 
   const { data: report, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['reports', familyId, month],
@@ -18,7 +26,7 @@ export function ReportsTab() {
     enabled: Boolean(familyId),
   });
 
-  if (isLoading) return <div className="space-y-3"><Skeleton className="h-56" /><Skeleton className="h-56" /></div>;
+  if (isLoading) return <div className="space-y-3"><Skeleton className="h-44" /><Skeleton className="h-56" /><Skeleton className="h-56" /></div>;
   if (isError) return <ErrorState message={error?.message} onRetry={refetch} />;
   if (!report) return null;
 
@@ -30,6 +38,30 @@ export function ReportsTab() {
 
   return (
     <div className="space-y-4">
+      {/* Month Navigator */}
+      <Card className="p-2.5 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setMonth((m) => shiftMonthKey(m, -1))}
+          className="min-w-[38px] min-h-[38px] rounded-xl bg-cream dark:bg-dark-bg flex items-center justify-center"
+          aria-label="Bulan sebelumnya"
+        >
+          <ChevronLeft className="w-4 h-4" />
+        </button>
+        <p className="text-xs font-extrabold text-slate-900 dark:text-slate-100">{formatMonthLabel(month)}</p>
+        <button
+          type="button"
+          onClick={() => setMonth((m) => shiftMonthKey(m, 1))}
+          className="min-w-[38px] min-h-[38px] rounded-xl bg-cream dark:bg-dark-bg flex items-center justify-center"
+          aria-label="Bulan berikutnya"
+        >
+          <ChevronRight className="w-4 h-4" />
+        </button>
+      </Card>
+
+      {/* Hybrid Financial Health Score & Gemini AI Advisor */}
+      <FinancialAdviceCard month={month} />
+
       <Card className="p-4 space-y-3">
         <div>
           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
