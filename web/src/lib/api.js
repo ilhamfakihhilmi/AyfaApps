@@ -115,6 +115,27 @@ function classifyApiAction(path, method) {
       doneLabel: 'Catatan Si Kecil tersimpan!',
     };
   }
+  if (p.includes('/backup/run')) {
+    return {
+      kind: 'family',
+      labels: ['Membuat snapshot terenkripsi...', 'Mengunggah ke Google Drive...'],
+      doneLabel: 'Backup tersimpan di Drive!',
+    };
+  }
+  if (p.includes('/backup/restore')) {
+    return {
+      kind: 'family',
+      labels: ['Memverifikasi enkripsi backup...', 'Memulihkan database...'],
+      doneLabel: 'Database dipulihkan!',
+    };
+  }
+  if (p.includes('/backup/config')) {
+    return {
+      kind: 'family',
+      labels: ['Menyimpan pengaturan backup...'],
+      doneLabel: 'Pengaturan backup disimpan!',
+    };
+  }
   if (p.includes('/invites') || p.includes('/me/profile') || p.includes('/settings') || p.endsWith('/families')) {
     return {
       kind: 'family',

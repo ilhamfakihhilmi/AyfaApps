@@ -5,16 +5,18 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/joho/godotenv"
 )
 
 type Config struct {
-	Port                 string
-	AppMode              string // "dev" or "firebase"
-	DataFile             string
-	CORSOrigin           string
+	Port                    string
+	AppMode                 string // "dev" or "firebase"
+	DataFile                string
+	CORSOrigin              string
+	FrontendURL             string
 	EncryptionKey           []byte
 	PrivateSessionSecret    string
 	CloudTasksSecret        string
@@ -27,6 +29,13 @@ type Config struct {
 	VAPIDPublicKey          string
 	VAPIDPrivateKey         string
 	VAPIDSubject            string
+	GDriveClientID          string
+	GDriveClientSecret      string
+	GDriveRedirectURI       string
+	GDriveRefreshToken      string
+	GDriveFolderID          string
+	GDriveFolderName        string
+	GDriveRetentionDays     int
 }
 
 func Load() (*Config, error) {
@@ -65,11 +74,42 @@ func Load() (*Config, error) {
 		cloudTasksSecret = sessionSecret
 	}
 
+	corsOrigin := getEnv("CORS_ORIGIN", "http://localhost:5173")
+	frontendURL := strings.TrimRight(strings.TrimSpace(os.Getenv("FRONTEND_URL")), "/")
+	if frontendURL == "" {
+		firstCORS := strings.TrimSpace(strings.Split(corsOrigin, ",")[0])
+		if firstCORS != "" && firstCORS != "*" {
+			frontendURL = strings.TrimRight(firstCORS, "/")
+		} else if mode == "firebase" {
+			frontendURL = "https://ayfa-apps.vercel.app"
+		} else {
+			frontendURL = "http://localhost:5173"
+		}
+	}
+
+	defaultRedirectURI := "http://localhost:8080/api/v1/backup/gdrive/callback"
+	if mode == "firebase" {
+		defaultRedirectURI = "https://ayfa-api.vercel.app/api/v1/backup/gdrive/callback"
+	}
+
+	retentionDays := 14
+	if raw := strings.TrimSpace(os.Getenv("GDRIVE_RETENTION_DAYS")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			retentionDays = n
+		}
+	}
+	if retentionDays < 3 {
+		retentionDays = 3
+	} else if retentionDays > 90 {
+		retentionDays = 90
+	}
+
 	return &Config{
 		Port:                    getEnv("PORT", "8080"),
 		AppMode:                 mode,
 		DataFile:                getEnv("DATA_FILE", "./data/ayfa-dev.json"),
-		CORSOrigin:              getEnv("CORS_ORIGIN", "http://localhost:5173"),
+		CORSOrigin:              corsOrigin,
+		FrontendURL:             frontendURL,
 		EncryptionKey:           encKey,
 		PrivateSessionSecret:    sessionSecret,
 		CloudTasksSecret:        cloudTasksSecret,
@@ -82,6 +122,13 @@ func Load() (*Config, error) {
 		VAPIDPublicKey:          strings.TrimSpace(os.Getenv("VAPID_PUBLIC_KEY")),
 		VAPIDPrivateKey:         strings.TrimSpace(os.Getenv("VAPID_PRIVATE_KEY")),
 		VAPIDSubject:            getEnv("VAPID_SUBJECT", "mailto:noreply@ayfa.app"),
+		GDriveClientID:          strings.TrimSpace(os.Getenv("GDRIVE_CLIENT_ID")),
+		GDriveClientSecret:      strings.TrimSpace(os.Getenv("GDRIVE_CLIENT_SECRET")),
+		GDriveRedirectURI:       getEnv("GDRIVE_REDIRECT_URI", defaultRedirectURI),
+		GDriveRefreshToken:      strings.TrimSpace(os.Getenv("GDRIVE_REFRESH_TOKEN")),
+		GDriveFolderID:          strings.TrimSpace(os.Getenv("GDRIVE_FOLDER_ID")),
+		GDriveFolderName:        getEnv("GDRIVE_FOLDER_NAME", "AyFa-Backups"),
+		GDriveRetentionDays:     retentionDays,
 	}, nil
 }
 

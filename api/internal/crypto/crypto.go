@@ -18,6 +18,51 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// EncryptBytesAES256 encrypts arbitrary bytes using AES-256-GCM with a random 12-byte nonce.
+func EncryptBytesAES256(key, plaintext []byte) ([]byte, error) {
+	if len(key) != 32 {
+		return nil, errors.New("kunci enkripsi harus 32 byte")
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return nil, err
+	}
+	return gcm.Seal(nonce, nonce, plaintext, nil), nil
+}
+
+// DecryptBytesAES256 decrypts raw AES-256-GCM ciphertext bytes.
+func DecryptBytesAES256(key, raw []byte) ([]byte, error) {
+	if len(key) != 32 {
+		return nil, errors.New("kunci enkripsi harus 32 byte")
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	nonceSize := gcm.NonceSize()
+	if len(raw) < nonceSize {
+		return nil, errors.New("data terenkripsi tidak valid")
+	}
+	nonce, ciphertext := raw[:nonceSize], raw[nonceSize:]
+	plaintext, err := gcm.Open(nil, nonce, ciphertext, nil)
+	if err != nil {
+		return nil, err
+	}
+	return plaintext, nil
+}
+
 // EncryptAES256 encrypts plaintext using AES-256-GCM with a random 12-byte nonce.
 func EncryptAES256(key []byte, plaintext string) (string, error) {
 	if len(key) != 32 {

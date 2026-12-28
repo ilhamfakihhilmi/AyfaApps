@@ -38,9 +38,20 @@ func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth
 	child.SetNotificationService(notif)
 	ibadah := service.NewIbadahService(store, notif)
 	notif.SetPrayerSweeper(ibadah.SweepAllPrayerNotifications)
+	backupSvc := service.NewBackupService(store, cfg.EncryptionKey, cfg.PrivateSessionSecret, service.BackupConfig{
+		FrontendURL:   cfg.FrontendURL,
+		ClientID:      cfg.GDriveClientID,
+		ClientSecret:  cfg.GDriveClientSecret,
+		RedirectURI:   cfg.GDriveRedirectURI,
+		RefreshToken:  cfg.GDriveRefreshToken,
+		FolderID:      cfg.GDriveFolderID,
+		FolderName:    cfg.GDriveFolderName,
+		RetentionDays: cfg.GDriveRetentionDays,
+	})
 	h := NewAPIHandler(cfg.AppMode, store, fin, fam, prv, tools, child)
 	h.notif = notif
 	h.ibadah = ibadah
+	h.backup = backupSvc
 	h.cloudTasksSecret = cfg.CloudTasksSecret
 
 	v1 := r.Group("/api/v1")
@@ -63,6 +74,8 @@ func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth
 	v1.POST("/internal/notifications/dispatch", h.InternalDispatchNotification)
 	v1.POST("/internal/notifications/sweep-due", h.InternalSweepDueNotifications)
 	v1.GET("/internal/notifications/sweep-due", h.InternalSweepDueNotifications)
+	v1.POST("/internal/backup/run", h.InternalRunScheduledBackup)
+	v1.GET("/backup/gdrive/callback", h.GDriveOAuthCallback)
 	v1.POST("/ingest/transaction", h.IngestCapturedTransaction)
 	v1.GET("/ingest/sweep", h.IngestSweepFamilyReminders)
 	v1.POST("/ingest/sweep", h.IngestSweepFamilyReminders)
@@ -307,6 +320,17 @@ func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth
 	famGrp.GET("/ibadah/khatam", h.GetFamilyKhatam)
 	famGrp.PUT("/ibadah/khatam", h.SaveFamilyKhatam)
 	famGrp.POST("/ibadah/khatam/juz/:juz", h.ToggleFamilyKhatamJuz)
+
+	// Database Backup & Google Drive Sync
+	famGrp.GET("/backup/status", h.GetBackupStatus)
+	famGrp.GET("/backup/gdrive/auth-url", h.GetGDriveAuthURL)
+	famGrp.PUT("/backup/config", h.UpdateBackupConfig)
+	famGrp.DELETE("/backup/gdrive/disconnect", h.DisconnectGDrive)
+	famGrp.POST("/backup/run", h.RunManualBackup)
+	famGrp.GET("/backup/download", h.DownloadDatabaseBackup)
+	famGrp.POST("/backup/inspect", h.InspectBackupFile)
+	famGrp.POST("/backup/restore/drive", h.RestoreBackupFromDrive)
+	famGrp.POST("/backup/restore/upload", h.RestoreBackupFromUpload)
 
 	return r
 }

@@ -130,6 +130,19 @@ CREATE TABLE IF NOT EXISTS user_notifications (
 );
 CREATE INDEX IF NOT EXISTS idx_unotif_recent ON user_notifications (uid, updated_at DESC);
 
+CREATE TABLE IF NOT EXISTS system_config (
+	key TEXT PRIMARY KEY,
+	data JSONB NOT NULL,
+	updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS backup_runs (
+	id TEXT PRIMARY KEY,
+	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	data JSONB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_backup_runs_created ON backup_runs (created_at DESC);
+
 CREATE TABLE IF NOT EXISTS schema_migrations (
 	version INT PRIMARY KEY,
 	name TEXT NOT NULL,

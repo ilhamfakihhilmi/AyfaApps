@@ -36,6 +36,7 @@ type APIHandler struct {
 	child            *service.ChildService
 	notif            *service.NotificationService
 	ibadah           *service.IbadahService
+	backup           *service.BackupService
 }
 
 func NewAPIHandler(
@@ -106,6 +107,7 @@ func (h *APIHandler) Health(c *gin.Context) {
 		"geminiModel":        h.tools.GeminiModel(),
 		"webPushEnabled":     h.notif != nil && h.notif.HasWebPush(),
 		"vapidPublicKey":     h.notif.VAPIDPublicKey(),
+		"backupSupported":    h.backup != nil,
 		"hasRegisteredUsers": hasRegistered,
 		"time":               time.Now().Format(time.RFC3339),
 	})

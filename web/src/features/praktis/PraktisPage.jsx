@@ -42,6 +42,7 @@ import { Badge, Button, Card, EmptyState, Skeleton } from '../../components/UI';
 import { Input, MoneyInput, Select } from '../../components/FormFields';
 import { WARecapPanel } from './WARecapPanel';
 import { AutoCaptureCard } from './AutoCaptureCard';
+import { BackupDriveCard } from './BackupDriveCard';
 import { ClearTransactionsCard } from './ClearTransactionsCard';
 import { AppVersionCard } from './AppVersionCard';
 
@@ -1086,6 +1087,8 @@ export function PraktisPage() {
           </Card>
 
           <AutoCaptureCard />
+
+          <BackupDriveCard />
 
           <ClearTransactionsCard />
 

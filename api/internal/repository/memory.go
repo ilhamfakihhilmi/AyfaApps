@@ -105,6 +105,8 @@ type MemoryStore struct {
 	notificationPrefs map[string]domain.NotificationPreferences
 	deviceTokens      map[string]map[string]domain.DeviceToken
 	notifications     map[string]map[string]domain.InAppNotification
+	sysConfig         map[string][]byte
+	backupRuns        []BackupRunRecord
 
 	subMu sync.RWMutex
 	subs  map[string]map[chan domain.SyncEvent]struct{}
