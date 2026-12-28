@@ -206,8 +206,6 @@ export function IbadahPage() {
     );
   };
 
-  if (loading && !todaySchedule) return <PageSkeleton />;
-
   const tzAbbr = getTimezoneAbbr(timezone);
   const platform = NotificationService.getPlatform();
   const ramadanStatus = useMemo(
@@ -216,6 +214,8 @@ export function IbadahPage() {
   );
   const showHero = tab === 'jadwal' || tab === 'adzan';
   const showTabs = !(tab === 'quran' && readingQuran);
+
+  if (loading && !todaySchedule) return <PageSkeleton />;
 
   const handleChangeRamadanMode = async (mode) => {
     await updateTrackerSettings({ ramadanMode: mode });

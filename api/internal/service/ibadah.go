@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -160,6 +161,25 @@ func findBuiltinCityByID(cityID string) (domain.KemenagCity, bool) {
 		}
 	}
 	return domain.KemenagCity{}, false
+}
+
+func findNearestBuiltinCity(lat, lon float64) domain.KemenagCity {
+	best := BuiltinKemenagCities[0]
+	bestDist := math.MaxFloat64
+	rad := math.Pi / 180.0
+	phi1 := lat * rad
+	for _, c := range BuiltinKemenagCities {
+		phi2 := c.Latitude * rad
+		dPhi := (c.Latitude - lat) * rad
+		dLam := (c.Longitude - lon) * rad
+		a := math.Sin(dPhi/2)*math.Sin(dPhi/2) +
+			math.Cos(phi1)*math.Cos(phi2)*math.Sin(dLam/2)*math.Sin(dLam/2)
+		if a < bestDist {
+			bestDist = a
+			best = c
+		}
+	}
+	return best
 }
 
 func normalizeHHMM(raw string) string {
@@ -376,8 +396,8 @@ func (s *IbadahService) GetSchedule30Days(ctx context.Context, cityID, cityName 
 
 	if len(days) == 0 && (lat != 0 || lon != 0) {
 		days1, aTZ, e1 := s.fetchAladhanMonth(ctx, lat, lon, curYear, curMonth)
-		days2, _, e2 := s.fetchAladhanMonth(ctx, lat, lon, nextYear, nextMonth)
 		if e1 == nil && len(days1) > 0 {
+			days2, _, e2 := s.fetchAladhanMonth(ctx, lat, lon, nextYear, nextMonth)
 			days = append(days, days1...)
 			if e2 == nil {
 				days = append(days, days2...)
@@ -391,6 +411,31 @@ func (s *IbadahService) GetSchedule30Days(ctx context.Context, cityID, cityName 
 			method = "Kemenag RI (Method 20)"
 			err = nil
 		} else {
+			err = e1
+		}
+	}
+
+	// Fallback to nearest official Kemenag city via MyQuran when Aladhan rate-limits (429) or fails.
+	if len(days) == 0 && (lat != 0 || lon != 0) {
+		nearest := findNearestBuiltinCity(lat, lon)
+		days1, _, e1 := s.fetchMyQuranMonth(ctx, nearest.ID, curYear, curMonth)
+		if e1 == nil && len(days1) > 0 {
+			days2, _, e2 := s.fetchMyQuranMonth(ctx, nearest.ID, nextYear, nextMonth)
+			days = append(days, days1...)
+			if e2 == nil {
+				days = append(days, days2...)
+			}
+			cityID = nearest.ID
+			if cityName == "" {
+				cityName = nearest.Name
+			}
+			if strings.TrimSpace(tz) == "" && nearest.Timezone != "" {
+				resolvedTZ = nearest.Timezone
+			}
+			source = fmt.Sprintf("Bimas Islam Kemenag RI — terdekat %s (via MyQuran API)", nearest.Name)
+			method = "Standar Kemenag RI"
+			err = nil
+		} else if err == nil {
 			err = e1
 		}
 	}
@@ -450,6 +495,7 @@ func (s *IbadahService) fetchMyQuranMonth(ctx context.Context, cityID string, ye
 	if err != nil {
 		return nil, "", err
 	}
+	req.Header.Set("User-Agent", "AyFaApp/1.2 (https://ayfa-apps.vercel.app)")
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
 		return nil, "", err
@@ -508,6 +554,7 @@ func (s *IbadahService) fetchAladhanMonth(ctx context.Context, lat, lon float64,
 	if err != nil {
 		return nil, "", err
 	}
+	req.Header.Set("User-Agent", "AyFaApp/1.2 (https://ayfa-apps.vercel.app)")
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
 		return nil, "", err

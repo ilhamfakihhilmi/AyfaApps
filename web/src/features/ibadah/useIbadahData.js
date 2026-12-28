@@ -43,6 +43,7 @@ export function useIbadahData({ syncTimers = false } = {}) {
   const { data: schedule, isLoading: loadingSchedule, refetch: refetchSchedule } = useQuery({
     queryKey: ['ibadahSchedule', locKey, prefs.timezone || 'Asia/Jakarta'],
     queryFn: () => getPrayerScheduleWithOfflineCache(api, prefs),
+    placeholderData: (prev) => prev,
     staleTime: 1000 * 60 * 30,
     retry: 1,
   });

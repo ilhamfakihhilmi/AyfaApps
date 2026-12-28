@@ -184,3 +184,50 @@ func TestIbadahPrefsAndPushSuppressionAndDedupe(t *testing.T) {
 		t.Fatalf("expected exactly 2 FCM push calls, got %d", pusher.calls)
 	}
 }
+
+func TestGetSchedule30DaysGPSFallbackOnAladhan429(t *testing.T) {
+	ctx := context.Background()
+	store := repository.NewMemoryStore("", true)
+	notif := NewNotificationService(store, nil)
+	svc := NewIbadahService(store, notif)
+
+	var seenCityID string
+	myQuran := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/jadwal/") {
+			parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+			seenCityID = parts[len(parts)-3]
+			yr, mo := parts[len(parts)-2], parts[len(parts)-1]
+			var items []string
+			for d := 1; d <= 28; d++ {
+				dateStr := fmt.Sprintf("%s-%s-%02d", yr, mo, d)
+				items = append(items, fmt.Sprintf(
+					`{"date":"%s","imsak":"04:05","subuh":"04:15","terbit":"05:35","dhuha":"06:00","dzuhur":"11:55","ashar":"15:20","maghrib":"18:08","isya":"19:22"}`,
+					dateStr,
+				))
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprintf(w, `{"status":true,"data":{"lokasi":"KAB. KARAWANG","jadwal":[%s]}}`, strings.Join(items, ","))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer myQuran.Close()
+
+	aladhan429 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer aladhan429.Close()
+
+	svc.SetAPIBaseURLs(myQuran.URL, aladhan429.URL)
+
+	resp, err := svc.GetSchedule30Days(ctx, "", "GPS (-6.32, 107.33)", -6.3227, 107.3376, "Asia/Jakarta")
+	if err != nil {
+		t.Fatalf("expected GPS fallback to nearest Kemenag city, got err: %v", err)
+	}
+	if seenCityID != "1211" || resp.CityID != "1211" {
+		t.Fatalf("expected nearest city 1211 (Karawang), got seen=%q resp=%q", seenCityID, resp.CityID)
+	}
+	if len(resp.Days) == 0 || !strings.Contains(resp.Source, "KARAWANG") {
+		t.Fatalf("unexpected fallback response: %+v", resp)
+	}
+}
