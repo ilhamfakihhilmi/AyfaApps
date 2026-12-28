@@ -3,6 +3,8 @@ import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-quer
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeftRight,
+  CheckCircle2,
+  HandCoins,
   Loader2,
   RotateCcw,
   Search,
@@ -15,6 +17,7 @@ import { api } from '../../lib/api';
 import { formatRupiah } from '../../lib/format';
 import { getOfflineQueue } from '../../lib/offlineQueue';
 import { currentMonthInTz } from '../../lib/txCategories';
+import { getReimburseMeta } from '../../lib/reimburseUtils';
 import { Button, EmptyState, ErrorState, Skeleton } from '../../components/UI';
 import { MonthSummary } from './components/MonthSummary';
 import { FilterSheet } from './components/FilterSheet';
@@ -24,9 +27,17 @@ import { TransactionDetailSheet } from './components/TransactionDetailSheet';
 const EMPTY_FILTERS = {
   type: 'all',
   book: 'all',
+  reimburse: 'all',
   category: '',
   walletId: '',
   createdBy: '',
+};
+
+const REIMBURSE_LABELS = {
+  any: 'Semua Talangan',
+  pending: 'Harus Diganti',
+  reimbursed: 'Sudah Diganti',
+  none: 'Bukan Talangan',
 };
 
 const TYPE_LABELS = {
@@ -97,6 +108,7 @@ export function TransactionsTab({ compactHeader = false }) {
       });
       if (filters.book && filters.book !== 'all') sp.set('book', filters.book);
       if (filters.type && filters.type !== 'all') sp.set('type', filters.type);
+      if (filters.reimburse && filters.reimburse !== 'all') sp.set('reimburse', filters.reimburse);
       if (filters.category) sp.set('category', filters.category);
       if (filters.walletId) sp.set('walletId', filters.walletId);
       if (filters.createdBy) sp.set('createdBy', filters.createdBy);
@@ -125,7 +137,23 @@ export function TransactionsTab({ compactHeader = false }) {
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   const firstPage = data?.pages?.[0];
-  const summary = firstPage?.summary || { totalIncome: 0, totalExpense: 0, netCashflow: 0, transferTotal: 0, transferCount: 0 };
+  const summary = firstPage?.summary || {
+    totalIncome: 0,
+    totalExpense: 0,
+    netCashflow: 0,
+    transferTotal: 0,
+    transferCount: 0,
+    reimbursePendingTotal: 0,
+    reimbursePendingCount: 0,
+    reimburseDoneTotal: 0,
+    reimburseDoneCount: 0,
+  };
+  const reimbursePendingTotal = summary.reimbursePendingTotal || 0;
+  const reimbursePendingCount = summary.reimbursePendingCount || 0;
+  const reimburseDoneTotal = summary.reimburseDoneTotal || 0;
+  const reimburseDoneCount = summary.reimburseDoneCount || 0;
+  const showReimburseCard =
+    !isLoading && !isError && (reimbursePendingCount > 0 || reimburseDoneCount > 0 || filters.reimburse !== 'all');
   const dailyTotals = firstPage?.dailyTotals || {};
   const availableCategories = Array.isArray(firstPage?.availableCategories) ? firstPage.availableCategories : [];
   const totalCount = firstPage?.totalCount ?? 0;
@@ -181,6 +209,9 @@ export function TransactionsTab({ compactHeader = false }) {
     if (filters.book !== 'all') {
       chips.push({ key: 'book', label: BOOK_LABELS[filters.book] || filters.book });
     }
+    if (filters.reimburse && filters.reimburse !== 'all') {
+      chips.push({ key: 'reimburse', label: REIMBURSE_LABELS[filters.reimburse] || filters.reimburse });
+    }
     if (filters.category) {
       chips.push({ key: 'category', label: filters.category });
     }
@@ -198,7 +229,7 @@ export function TransactionsTab({ compactHeader = false }) {
   const removeChip = (key) => {
     setFilters((prev) => ({
       ...prev,
-      [key]: key === 'type' || key === 'book' ? 'all' : '',
+      [key]: key === 'type' || key === 'book' || key === 'reimburse' ? 'all' : '',
     }));
   };
 
@@ -214,6 +245,24 @@ export function TransactionsTab({ compactHeader = false }) {
     queryClient.invalidateQueries({ queryKey: ['wallets', familyId] });
     queryClient.invalidateQueries({ queryKey: ['dashboard', familyId] });
     queryClient.invalidateQueries({ queryKey: ['reports', familyId] });
+  };
+
+  const handleSetReimburse = async (tx, nextStatus) => {
+    if (!tx?.id || tx._offline) return;
+    try {
+      const updated = await api.patch(`/families/${familyId}/transactions/${tx.id}/reimburse`, {
+        reimburseStatus: nextStatus,
+      });
+      if (selectedTx?.id === tx.id) {
+        setSelectedTx((prev) => (prev ? { ...prev, ...updated } : prev));
+      }
+      queryClient.invalidateQueries({ queryKey: ['transactionsPage', familyId] });
+      queryClient.invalidateQueries({ queryKey: ['transactions', familyId] });
+      const meta = getReimburseMeta(nextStatus);
+      toast(meta.toastMessage, nextStatus === 'reimbursed' ? 'success' : 'info');
+    } catch (err) {
+      toast(err.message || 'Gagal memperbarui status talangan.', 'error');
+    }
   };
 
   const handleSoftDelete = async (tx) => {
@@ -273,6 +322,77 @@ export function TransactionsTab({ compactHeader = false }) {
         isLoading={isLoading}
         onChangeMonth={setMonth}
       />
+
+      {/* Reimburse / Talangan Calculation Card */}
+      {showReimburseCard && (
+        <section
+          aria-label="Kalkulasi transaksi talangan"
+          className="rounded-2xl bg-white dark:bg-dark-card border border-amber-200/80 dark:border-amber-800/50 shadow-soft p-3 space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-extrabold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+              <HandCoins className="w-4 h-4 text-amber-500 shrink-0" aria-hidden="true" />
+              Rekap Talangan / Reimburse
+            </p>
+            <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">
+              Total: {formatRupiah(reimbursePendingTotal + reimburseDoneTotal)}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                setFilters((prev) => ({
+                  ...prev,
+                  reimburse: prev.reimburse === 'pending' ? 'all' : 'pending',
+                }))
+              }
+              aria-pressed={filters.reimburse === 'pending'}
+              className={`min-h-[58px] rounded-xl p-2.5 text-left border transition-all active:scale-[0.98] ${
+                filters.reimburse === 'pending'
+                  ? 'bg-amber-500 text-white border-amber-600 shadow-sm'
+                  : 'bg-amber-50/85 dark:bg-amber-950/30 border-amber-200/80 dark:border-amber-800/60 text-amber-900 dark:text-amber-200'
+              }`}
+            >
+              <p className="text-[10px] font-bold flex items-center gap-1">
+                <HandCoins className="w-3 h-3 shrink-0" aria-hidden="true" />
+                Harus Diganti ({reimbursePendingCount})
+              </p>
+              <p className="text-xs sm:text-[13px] font-extrabold tabular-nums mt-0.5 truncate">
+                {formatRupiah(reimbursePendingTotal)}
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setFilters((prev) => ({
+                  ...prev,
+                  reimburse: prev.reimburse === 'reimbursed' ? 'all' : 'reimbursed',
+                }))
+              }
+              aria-pressed={filters.reimburse === 'reimbursed'}
+              className={`min-h-[58px] rounded-xl p-2.5 text-left border transition-all active:scale-[0.98] ${
+                filters.reimburse === 'reimbursed'
+                  ? 'bg-emerald-600 text-white border-emerald-700 shadow-sm'
+                  : 'bg-emerald-50/85 dark:bg-emerald-950/30 border-emerald-200/80 dark:border-emerald-800/60 text-emerald-900 dark:text-emerald-200'
+              }`}
+            >
+              <p className="text-[10px] font-bold flex items-center gap-1">
+                <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                Sudah Diganti ({reimburseDoneCount})
+              </p>
+              <p className="text-xs sm:text-[13px] font-extrabold tabular-nums mt-0.5 truncate">
+                {formatRupiah(reimburseDoneTotal)}
+              </p>
+            </button>
+          </div>
+          <p className="text-[10px] text-slate-500 dark:text-slate-400">
+            Ketuk kartu untuk memfilter. Geser item <strong>ke kanan</strong> untuk ubah status talangan.
+          </p>
+        </section>
+      )}
 
       {/* 4. Search, Filter Button & Active Filter Chips */}
       <div className="space-y-2">
@@ -360,12 +480,12 @@ export function TransactionsTab({ compactHeader = false }) {
 
       {/* Result Count Hint */}
       {!isLoading && !isError && totalCount > 0 && (
-        <div className="flex items-center justify-between px-1 text-[11px] text-slate-500 dark:text-slate-400">
-          <span>
-            Menampilkan <strong className="text-slate-700 dark:text-slate-200 tabular-nums">{loadedTxs.length}</strong> dari{' '}
+        <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-slate-500 dark:text-slate-400">
+          <span className="truncate">
+            <strong className="text-slate-700 dark:text-slate-200 tabular-nums">{loadedTxs.length}</strong>/
             <strong className="text-slate-700 dark:text-slate-200 tabular-nums">{totalCount}</strong> transaksi
           </span>
-          <span className="hidden sm:inline">Geser kiri untuk hapus</span>
+          <span className="shrink-0 text-[10px]">Geser kanan: talangan • kiri: hapus</span>
         </div>
       )}
 
@@ -418,6 +538,7 @@ export function TransactionsTab({ compactHeader = false }) {
               stickyTopClass={compactHeader ? 'top-[104px]' : 'top-[116px]'}
               onSelect={setSelectedTx}
               onDelete={handleSoftDelete}
+              onCycleReimburse={handleSetReimburse}
             />
           ))}
 
@@ -458,6 +579,7 @@ export function TransactionsTab({ compactHeader = false }) {
         wallets={wallets}
         onClose={() => setSelectedTx(null)}
         onDelete={handleSoftDelete}
+        onSetReimburse={handleSetReimburse}
       />
 
       {/* Undo Delete Snackbar */}

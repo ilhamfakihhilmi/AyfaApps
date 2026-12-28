@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeftRight, Calendar, FileText, Pencil, Sparkles, Trash2, User, Wallet } from 'lucide-react';
+import { ArrowLeftRight, Calendar, CheckCircle2, FileText, HandCoins, Pencil, Sparkles, Trash2, User, Wallet } from 'lucide-react';
 import { BottomSheet } from '../../../components/BottomSheet';
 import { Input, MoneyInput, Select } from '../../../components/FormFields';
 import { Badge, Button } from '../../../components/UI';
 import { api } from '../../../lib/api';
 import { formatDate, formatRupiah, formatTxTime } from '../../../lib/format';
 import { categoriesForType, extractLearnKeywordClient, getCategoryVisual } from '../../../lib/txCategories';
+import { normalizeReimburseStatus } from '../../../lib/reimburseUtils';
 import { useApp } from '../../../app/AppContext';
 
-export function TransactionDetailSheet({ tx, wallets = [], onClose, onDelete }) {
+export function TransactionDetailSheet({ tx, wallets = [], onClose, onDelete, onSetReimburse }) {
   const { familyId, toast } = useApp();
   const queryClient = useQueryClient();
 
@@ -39,6 +40,7 @@ export function TransactionDetailSheet({ tx, wallets = [], onClose, onDelete }) 
       amount: Math.trunc(Number(tx.amount || tx.amountIdr) || 0),
       date: tx.date || '',
       time: formatTxTime(tx),
+      reimburseStatus: normalizeReimburseStatus(tx.reimburseStatus),
       note: tx.note || '',
     });
   }, [tx, wallets]);
@@ -126,6 +128,16 @@ export function TransactionDetailSheet({ tx, wallets = [], onClose, onDelete }) 
                 <Badge tone={tx.book === 'usaha' ? 'amber' : 'slate'}>
                   {tx.book === 'usaha' ? 'Buku Usaha' : 'Buku Keluarga'}
                 </Badge>
+                {normalizeReimburseStatus(tx.reimburseStatus) === 'pending' && (
+                  <Badge tone="amber">
+                    <HandCoins className="w-3 h-3" /> Harus Diganti
+                  </Badge>
+                )}
+                {normalizeReimburseStatus(tx.reimburseStatus) === 'reimbursed' && (
+                  <Badge tone="sage">
+                    <CheckCircle2 className="w-3 h-3" /> Sudah Diganti
+                  </Badge>
+                )}
               </div>
             </div>
           </div>
@@ -193,6 +205,34 @@ export function TransactionDetailSheet({ tx, wallets = [], onClose, onDelete }) 
               <p className="text-xs text-slate-700 dark:text-slate-200 italic leading-relaxed break-words">
                 &ldquo;{tx.rawText || tx.receiptRef}&rdquo;
               </p>
+            </div>
+          )}
+
+          {!isOffline && onSetReimburse && (
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Status Talangan / Reimburse</p>
+              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-dark-bg">
+                {[
+                  { id: '', label: 'Normal', activeClass: 'bg-teal-deep text-white shadow-sm' },
+                  { id: 'pending', label: 'Harus Diganti', activeClass: 'bg-amber-500 text-white shadow-sm' },
+                  { id: 'reimbursed', label: 'Sudah Diganti', activeClass: 'bg-emerald-600 text-white shadow-sm' },
+                ].map((opt) => {
+                  const cur = normalizeReimburseStatus(tx.reimburseStatus);
+                  const active = cur === opt.id;
+                  return (
+                    <button
+                      key={opt.id || 'normal'}
+                      type="button"
+                      onClick={() => onSetReimburse(tx, opt.id)}
+                      className={`min-h-[40px] px-1.5 rounded-lg text-[11px] font-bold transition-all ${
+                        active ? opt.activeClass : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-dark-card'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -337,6 +377,17 @@ export function TransactionDetailSheet({ tx, wallets = [], onClose, onDelete }) 
               { value: 'needs', label: 'Kebutuhan (50%)' },
               { value: 'wants', label: 'Keinginan (30%)' },
               { value: 'savings', label: 'Tabungan (20%)' },
+            ]}
+          />
+
+          <Select
+            label="Status Talangan / Reimburse"
+            value={form.reimburseStatus || ''}
+            onChange={(e) => setForm((f) => ({ ...f, reimburseStatus: e.target.value }))}
+            options={[
+              { value: '', label: 'Normal (Bukan Talangan)' },
+              { value: 'pending', label: 'Ditalangin — Harus Diganti' },
+              { value: 'reimbursed', label: 'Sudah Diganti (Lunas)' },
             ]}
           />
 

@@ -11,6 +11,7 @@ export function TransactionGroup({
   stickyTopClass = 'top-[116px]',
   onSelect,
   onDelete,
+  onCycleReimburse,
 }) {
   const income = dailyTotal?.income || 0;
   const expense = dailyTotal?.expense || 0;
@@ -64,6 +65,7 @@ export function TransactionGroup({
             showBookBadge={showBookBadge}
             onSelect={onSelect}
             onDelete={onDelete}
+            onCycleReimburse={onCycleReimburse}
           />
         ))}
       </div>

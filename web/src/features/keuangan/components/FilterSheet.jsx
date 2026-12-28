@@ -6,6 +6,7 @@ import { Button } from '../../../components/UI';
 const DEFAULT_FILTERS = {
   type: 'all',
   book: 'all',
+  reimburse: 'all',
   category: '',
   walletId: '',
   createdBy: '',
@@ -91,6 +92,27 @@ export function FilterSheet({
                 label={b.label}
                 active={draft.book === b.id}
                 onClick={() => setField('book', b.id)}
+              />
+            ))}
+          </div>
+        </div>
+
+        {/* Status Talangan / Reimburse */}
+        <div className="space-y-2">
+          <p className="text-xs font-extrabold text-slate-700 dark:text-slate-200">Status Talangan / Reimburse</p>
+          <div className="flex flex-wrap gap-2">
+            {[
+              { id: 'all', label: 'Semua' },
+              { id: 'any', label: 'Semua Talangan' },
+              { id: 'pending', label: 'Harus Diganti' },
+              { id: 'reimbursed', label: 'Sudah Diganti' },
+              { id: 'none', label: 'Bukan Talangan' },
+            ].map((r) => (
+              <Chip
+                key={r.id}
+                label={r.label}
+                active={(draft.reimburse || 'all') === r.id}
+                onClick={() => setField('reimburse', r.id)}
               />
             ))}
           </div>

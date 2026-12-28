@@ -640,15 +640,16 @@ func (h *APIHandler) ListTransactions(c *gin.Context) {
 			limit = v
 		}
 		page, err := h.finance.QueryTransactionsPage(c.Request.Context(), c.Param("familyId"), service.TransactionFilter{
-			Month:     c.Query("month"),
-			Book:      c.Query("book"),
-			Type:      c.Query("type"),
-			Category:  c.Query("category"),
-			WalletID:  c.Query("walletId"),
-			CreatedBy: c.Query("createdBy"),
-			Query:     c.Query("q"),
-			Cursor:    c.Query("cursor"),
-			Limit:     limit,
+			Month:           c.Query("month"),
+			Book:            c.Query("book"),
+			Type:            c.Query("type"),
+			Category:        c.Query("category"),
+			WalletID:        c.Query("walletId"),
+			CreatedBy:       c.Query("createdBy"),
+			ReimburseStatus: c.Query("reimburse"),
+			Query:           c.Query("q"),
+			Cursor:          c.Query("cursor"),
+			Limit:           limit,
 		})
 		if err != nil {
 			Fail(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
@@ -668,6 +669,7 @@ func (h *APIHandler) ListTransactions(c *gin.Context) {
 	cat := strings.ToLower(strings.TrimSpace(c.Query("category")))
 	walletID := strings.TrimSpace(c.Query("walletId"))
 	createdBy := strings.ToLower(strings.TrimSpace(c.Query("createdBy")))
+	reimburseFilter := strings.ToLower(strings.TrimSpace(c.Query("reimburse")))
 	q := strings.ToLower(strings.TrimSpace(c.Query("q")))
 	out := make([]domain.Transaction, 0, len(items))
 	for _, tx := range items {
@@ -690,6 +692,27 @@ func (h *APIHandler) ListTransactions(c *gin.Context) {
 			strings.ToLower(tx.CreatedBy) != createdBy &&
 			strings.ToLower(strings.TrimSpace(tx.CreatedByName)) != createdBy {
 			continue
+		}
+		if reimburseFilter != "" && reimburseFilter != "all" {
+			st := strings.ToLower(strings.TrimSpace(tx.ReimburseStatus))
+			switch reimburseFilter {
+			case "any":
+				if st == "" {
+					continue
+				}
+			case "pending":
+				if st != "pending" {
+					continue
+				}
+			case "reimbursed":
+				if st != "reimbursed" {
+					continue
+				}
+			case "none":
+				if st != "" {
+					continue
+				}
+			}
 		}
 		if q != "" && !strings.Contains(strings.ToLower(tx.Category+" "+tx.Note+" "+tx.WalletName+" "+tx.ToWalletName+" "+tx.CreatedByName+" "+tx.RawText), q) {
 			continue
@@ -720,6 +743,32 @@ func (h *APIHandler) UpdateTransaction(c *gin.Context) {
 	)
 	if err != nil {
 		Fail(c, http.StatusBadRequest, "TX_UPDATE_FAILED", err.Error())
+		return
+	}
+	OK(c, updated)
+}
+
+func (h *APIHandler) UpdateTransactionReimburse(c *gin.Context) {
+	var req struct {
+		ReimburseStatus string `json:"reimburseStatus"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		Fail(c, http.StatusBadRequest, "INVALID_INPUT", "Status talangan tidak valid")
+		return
+	}
+	updated, err := h.finance.UpdateTransactionReimburseStatus(
+		c.Request.Context(),
+		c.Param("familyId"),
+		c.Param("id"),
+		req.ReimburseStatus,
+		middleware.CurrentActor(c),
+	)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, repository.ErrNotFound) {
+			status = http.StatusNotFound
+		}
+		Fail(c, status, "TX_REIMBURSE_FAILED", err.Error())
 		return
 	}
 	OK(c, updated)

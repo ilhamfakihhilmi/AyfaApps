@@ -47,8 +47,11 @@ func newTestIbadahServers(t *testing.T, todayWITA string) (*httptest.Server, *ht
 			parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 			yr, mo := parts[len(parts)-2], parts[len(parts)-1]
 			var items []string
-			for d := 1; d <= 28; d++ {
+			for d := 1; d <= 31; d++ {
 				dateStr := fmt.Sprintf("%s-%s-%02d", yr, mo, d)
+				if _, err := time.Parse("2006-01-02", dateStr); err != nil {
+					continue
+				}
 				items = append(items, fmt.Sprintf(
 					`{"date":"%s","imsak":"04:30","subuh":"04:40","terbit":"05:55","dhuha":"06:20","dzuhur":"12:00","ashar":"15:20","maghrib":"18:10","isya":"19:25"}`,
 					dateStr,
@@ -65,7 +68,10 @@ func newTestIbadahServers(t *testing.T, todayWITA string) (*httptest.Server, *ht
 		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 		yr, mo := parts[len(parts)-2], parts[len(parts)-1]
 		var items []string
-		for d := 1; d <= 28; d++ {
+		for d := 1; d <= 31; d++ {
+			if _, err := time.Parse("2006-01-02", fmt.Sprintf("%s-%s-%02d", yr, mo, d)); err != nil {
+				continue
+			}
 			dateStr := fmt.Sprintf("%02d-%s-%s", d, mo, yr)
 			items = append(items, fmt.Sprintf(
 				`{"timings":{"Imsak":"04:04 (WIB)","Fajr":"04:14 (WIB)","Sunrise":"05:39 (WIB)","Dhuhr":"11:54 (WIB)","Asr":"15:21 (WIB)","Maghrib":"18:09 (WIB)","Isha":"19:25 (WIB)"},"date":{"gregorian":{"date":"%s"},"hijri":{"day":"18","month":{"en":"Rajab"},"year":"1448"}},"meta":{"timezone":"Asia/Jakarta"}}`,
@@ -312,8 +318,11 @@ func TestGetSchedule30DaysGPSFallbackOnAladhan429(t *testing.T) {
 			seenCityID = parts[len(parts)-3]
 			yr, mo := parts[len(parts)-2], parts[len(parts)-1]
 			var items []string
-			for d := 1; d <= 28; d++ {
+			for d := 1; d <= 31; d++ {
 				dateStr := fmt.Sprintf("%s-%s-%02d", yr, mo, d)
+				if _, err := time.Parse("2006-01-02", dateStr); err != nil {
+					continue
+				}
 				items = append(items, fmt.Sprintf(
 					`{"date":"%s","imsak":"04:05","subuh":"04:15","terbit":"05:35","dhuha":"06:00","dzuhur":"11:55","ashar":"15:20","maghrib":"18:08","isya":"19:22"}`,
 					dateStr,

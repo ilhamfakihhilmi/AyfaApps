@@ -129,6 +129,8 @@ type Transaction struct {
 	Note            string     `json:"note" firestore:"note"`
 	Date            string     `json:"date" firestore:"date"` // YYYY-MM-DD
 	Time            string     `json:"time,omitempty" firestore:"time,omitempty"` // HH:MM
+	ReimburseStatus string     `json:"reimburseStatus,omitempty" firestore:"reimburseStatus,omitempty"` // "" | "pending" | "reimbursed"
+	ReimbursedAt    *time.Time `json:"reimbursedAt,omitempty" firestore:"reimbursedAt,omitempty"`
 	CreatedBy       string     `json:"createdBy" firestore:"createdBy"`
 	CreatedByName   string     `json:"createdByName" firestore:"createdByName"`
 	ReceiptRef      string     `json:"receiptRef,omitempty" firestore:"receiptRef"`

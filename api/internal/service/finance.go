@@ -88,20 +88,25 @@ type TransactionFilter struct {
 	Month     string // YYYY-MM (or "" / "all")
 	Book      string // all | keluarga | usaha
 	Type      string // all | income | expense | transfer
-	Category  string
-	WalletID  string
-	CreatedBy string
-	Query     string
+	Category        string
+	WalletID        string
+	CreatedBy       string
+	ReimburseStatus string // all | any | pending | reimbursed | none
+	Query           string
 	Cursor    string
 	Limit     int
 }
 
 type TransactionPageSummary struct {
-	TotalIncome   int64 `json:"totalIncome"`
-	TotalExpense  int64 `json:"totalExpense"`
-	NetCashflow   int64 `json:"netCashflow"`
-	TransferTotal int64 `json:"transferTotal"`
-	TransferCount int   `json:"transferCount"`
+	TotalIncome           int64 `json:"totalIncome"`
+	TotalExpense          int64 `json:"totalExpense"`
+	NetCashflow           int64 `json:"netCashflow"`
+	TransferTotal         int64 `json:"transferTotal"`
+	TransferCount         int   `json:"transferCount"`
+	ReimbursePendingTotal int64 `json:"reimbursePendingTotal"`
+	ReimbursePendingCount int   `json:"reimbursePendingCount"`
+	ReimburseDoneTotal    int64 `json:"reimburseDoneTotal"`
+	ReimburseDoneCount    int   `json:"reimburseDoneCount"`
 }
 
 type DailyTransactionTotal struct {
@@ -182,6 +187,7 @@ func (s *FinanceService) QueryTransactionsPage(ctx context.Context, familyID str
 	catFilter := strings.ToLower(strings.TrimSpace(f.Category))
 	walletFilter := strings.TrimSpace(f.WalletID)
 	creatorFilter := strings.ToLower(strings.TrimSpace(f.CreatedBy))
+	reimburseFilter := strings.ToLower(strings.TrimSpace(f.ReimburseStatus))
 	q := strings.ToLower(strings.TrimSpace(f.Query))
 
 	catSet := make(map[string]bool)
@@ -217,6 +223,38 @@ func (s *FinanceService) QueryTransactionsPage(ctx context.Context, familyID str
 			hay := strings.ToLower(tx.Category + " " + tx.Note + " " + tx.WalletName + " " + tx.ToWalletName + " " + tx.CreatedByName + " " + tx.RawText)
 			if !strings.Contains(hay, q) {
 				continue
+			}
+		}
+
+		// Accumulate reimburse counters BEFORE filtering by reimburseFilter so both totals stay visible when quick-filtering.
+		switch normalizeReimburseStatus(tx.ReimburseStatus) {
+		case "pending":
+			summary.ReimbursePendingTotal += tx.AmountIDR
+			summary.ReimbursePendingCount++
+		case "reimbursed":
+			summary.ReimburseDoneTotal += tx.AmountIDR
+			summary.ReimburseDoneCount++
+		}
+
+		if reimburseFilter != "" && reimburseFilter != "all" {
+			st := normalizeReimburseStatus(tx.ReimburseStatus)
+			switch reimburseFilter {
+			case "any":
+				if st == "" {
+					continue
+				}
+			case "pending":
+				if st != "pending" {
+					continue
+				}
+			case "reimbursed":
+				if st != "reimbursed" {
+					continue
+				}
+			case "none":
+				if st != "" {
+					continue
+				}
 			}
 		}
 
@@ -300,6 +338,29 @@ func (s *FinanceService) QueryTransactionsPage(ctx context.Context, familyID str
 	}, nil
 }
 
+func normalizeReimburseStatus(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "pending":
+		return "pending"
+	case "reimbursed":
+		return "reimbursed"
+	default:
+		return ""
+	}
+}
+
+func applyReimburseFields(tx *domain.Transaction) {
+	tx.ReimburseStatus = normalizeReimburseStatus(tx.ReimburseStatus)
+	if tx.ReimburseStatus == "reimbursed" {
+		if tx.ReimbursedAt == nil {
+			now := time.Now()
+			tx.ReimbursedAt = &now
+		}
+	} else {
+		tx.ReimbursedAt = nil
+	}
+}
+
 func normalizeTxTime(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -361,6 +422,7 @@ func (s *FinanceService) UpdateTransaction(ctx context.Context, familyID, txID s
 		patch.Date = s.familyNow(ctx, familyID).Format("2006-01-02")
 	}
 	patch.Time = normalizeTxTime(patch.Time)
+	applyReimburseFields(patch)
 	patch.ID = txID
 	updated, err := s.store.UpdateTransactionAtomic(ctx, familyID, patch, actor)
 	if err != nil {
@@ -381,6 +443,27 @@ func (s *FinanceService) UpdateTransaction(ctx context.Context, familyID, txID s
 		}
 	}
 	return updated, nil
+}
+
+func (s *FinanceService) UpdateTransactionReimburseStatus(ctx context.Context, familyID, txID, status string, actor *domain.Member) (*domain.Transaction, error) {
+	allItems, err := s.store.ListTransactions(ctx, familyID, false)
+	if err != nil {
+		return nil, err
+	}
+	var target *domain.Transaction
+	for i := range allItems {
+		if allItems[i].ID == txID {
+			cp := allItems[i]
+			target = &cp
+			break
+		}
+	}
+	if target == nil {
+		return nil, repository.ErrNotFound
+	}
+	target.ReimburseStatus = normalizeReimburseStatus(status)
+	applyReimburseFields(target)
+	return s.store.UpdateTransactionAtomic(ctx, familyID, target, actor)
 }
 
 type ReportsData struct {
@@ -754,6 +837,7 @@ func (s *FinanceService) CreateTransaction(ctx context.Context, familyID string,
 	if tx.Time == "" {
 		tx.Time = famNow.Format("15:04")
 	}
+	applyReimburseFields(tx)
 	tx.ID = "tx-" + uuid.NewString()[:8]
 	tx.CreatedBy = actor.UID
 	tx.CreatedByName = actor.DisplayName

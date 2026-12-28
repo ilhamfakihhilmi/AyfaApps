@@ -41,6 +41,7 @@ const schema = z
     note: z.string().optional(),
     date: z.string().min(1, 'Tanggal wajib diisi'),
     time: z.string().optional(),
+    reimburseStatus: z.enum(['', 'pending', 'reimbursed']).optional(),
   })
   .superRefine((vals, ctx) => {
     if (vals.type === 'transfer') {
@@ -196,6 +197,7 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
       note: '',
       date: todayKey(),
       time: currentTimeKey(),
+      reimburseStatus: '',
     },
   });
 
@@ -534,6 +536,7 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
       note: (vals.note || '').trim(),
       date: vals.date || todayKey(),
       time: vals.time || currentTimeKey(),
+      reimburseStatus: vals.type === 'expense' ? vals.reimburseStatus || '' : '',
       rawText: voiceApplied || '',
       clientTxId: generateClientTxId(),
     };
@@ -542,7 +545,7 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
       enqueueOfflineTx(payload);
       refreshOfflineCount();
       toast('Sedang offline — transaksi disimpan di antrean & akan tersinkron otomatis.', 'info');
-      reset({ ...vals, amount: 0, note: '', date: todayKey(), time: currentTimeKey() });
+      reset({ ...vals, amount: 0, note: '', date: todayKey(), time: currentTimeKey(), reimburseStatus: '' });
       onClose();
       return;
     }
@@ -565,7 +568,7 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
       queryClient.invalidateQueries({ queryKey: ['transactionsPage', familyId] });
       queryClient.invalidateQueries({ queryKey: ['wallets', familyId] });
       queryClient.invalidateQueries({ queryKey: ['reports', familyId] });
-      reset({ ...vals, amount: 0, note: '', date: todayKey(), time: currentTimeKey() });
+      reset({ ...vals, amount: 0, note: '', date: todayKey(), time: currentTimeKey(), reimburseStatus: '' });
       onClose();
     } catch (err) {
       if (!navigator.onLine) {
@@ -1042,6 +1045,26 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
                 />
               )}
             />
+
+            {txType === 'expense' && (
+              <Controller
+                name="reimburseStatus"
+                control={control}
+                render={({ field }) => (
+                  <label className="flex items-center gap-2.5 rounded-xl bg-amber-50/75 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-800/50 px-3 py-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={field.value === 'pending'}
+                      onChange={(e) => field.onChange(e.target.checked ? 'pending' : '')}
+                      className="w-4 h-4 accent-amber-500 shrink-0"
+                    />
+                    <span className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                      Ditalangin dulu (Harus diganti / Reimburse)
+                    </span>
+                  </label>
+                )}
+              />
+            )}
 
             {manualCategoryPicked && txType !== 'transfer' && extractLearnKeywordClient(currentNote).length >= 2 && (
               <label className="flex items-center gap-2 rounded-xl bg-teal-soft/50 dark:bg-teal-deep/25 border border-teal-deep/15 px-3 py-2 text-[11px] font-semibold text-slate-800 dark:text-slate-100 cursor-pointer">

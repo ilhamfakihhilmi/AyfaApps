@@ -14,7 +14,8 @@ function isSilentMutation(path) {
   return (
     path.includes('/notifications/read-all') ||
     path.includes('/notifications/evaluate') ||
-    path.includes('/me/devices')
+    path.includes('/me/devices') ||
+    path.includes('/reimburse')
   );
 }
 
@@ -282,6 +283,7 @@ export const api = {
   get: (path, opts) => request(path, opts),
   post: (path, body) => request(path, { method: 'POST', body }),
   put: (path, body, opts) => request(path, { ...opts, method: 'PUT', body }),
+  patch: (path, body) => request(path, { method: 'PATCH', body }),
   del: (path) => request(path, { method: 'DELETE' }),
   upload: (path, formData) => request(path, { method: 'POST', body: formData, isFormData: true }),
   download: (path, filename) =>

@@ -144,6 +144,7 @@ func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth
 	famGrp.GET("/transactions", h.ListTransactions)
 	famGrp.POST("/transactions", h.CreateTransaction)
 	famGrp.PUT("/transactions/:id", h.UpdateTransaction)
+	famGrp.PATCH("/transactions/:id/reimburse", h.UpdateTransactionReimburse)
 	famGrp.POST("/transactions/sync", h.SyncTransactions)
 	famGrp.POST("/transactions/bulk-delete", h.BulkDeleteTransactions)
 	famGrp.DELETE("/transactions/:id", h.DeleteTransaction)
