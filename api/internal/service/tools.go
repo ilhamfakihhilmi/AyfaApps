@@ -155,6 +155,7 @@ type DraftTransaction struct {
 	Amount               int64             `json:"amount"`
 	Note                 string            `json:"note"`
 	Date                 string            `json:"date"`
+	Time                 string            `json:"time,omitempty"`
 	Merchant             string            `json:"merchant,omitempty"`
 	Items                []ReceiptLineItem `json:"items,omitempty"`
 	ExtractionSource     string            `json:"extractionSource,omitempty"`
@@ -711,6 +712,115 @@ func trimSnippet(text string, maxLen int) string {
 	return s
 }
 
+var (
+	hhmmNormalizeRegex  = regexp.MustCompile(`(?i)^\s*(\d{1,2})[:.](\d{2})(?:[:.]\d{2})?\s*(?:wib|wita|wit)?\s*$`)
+	halfHourSpokenRegex = regexp.MustCompile(`(?i)(?:jam|pukul)\s+setengah\s+(\d{1,2})\s*(pagi|siang|sore|malam|subuh)?\b`)
+	spokenClockRegex    = regexp.MustCompile(`(?i)(?:jam|pukul)\s*(\d{1,2})(?:[:.](\d{2}))?\s*(pagi|siang|sore|malam|subuh|wib|wita|wit)?\b`)
+	receiptClockTZRegex = regexp.MustCompile(`(?i)\b([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?\s*(?:wib|wita|wit)\b`)
+	receiptClockRegex   = regexp.MustCompile(`(?:^|[\s•|,;])([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?(?:\s|$|[,;|•])`)
+)
+
+func applyIndonesianHourPeriod(hour int, period string) int {
+	p := strings.ToLower(strings.TrimSpace(period))
+	switch p {
+	case "pagi", "subuh":
+		if hour == 12 {
+			return 0
+		}
+	case "siang":
+		if hour >= 1 && hour <= 5 {
+			return hour + 12
+		}
+	case "sore":
+		if hour >= 1 && hour <= 11 {
+			return hour + 12
+		}
+	case "malam":
+		if hour == 12 {
+			return 0
+		}
+		if hour >= 1 && hour <= 11 {
+			return hour + 12
+		}
+	}
+	return hour
+}
+
+// normalizeTxHHMM validates and formats a time string into 24-hour "HH:MM", returning "" if invalid.
+func normalizeTxHHMM(s string) string {
+	m := hhmmNormalizeRegex.FindStringSubmatch(s)
+	if len(m) < 3 {
+		return ""
+	}
+	h, err1 := strconv.Atoi(m[1])
+	min, err2 := strconv.Atoi(m[2])
+	if err1 != nil || err2 != nil || h < 0 || h > 23 || min < 0 || min > 59 {
+		return ""
+	}
+	return fmt.Sprintf("%02d:%02d", h, min)
+}
+
+// extractSpokenOrReceiptTime extracts 24-hour "HH:MM" from Indonesian spoken commands or receipt timestamps.
+func extractSpokenOrReceiptTime(text string) string {
+	if strings.TrimSpace(text) == "" {
+		return ""
+	}
+	// 1. "jam setengah 9 malam" -> 20:30, "jam setengah 1 siang" -> 12:30, "jam setengah 1 malam" -> 00:30
+	if m := halfHourSpokenRegex.FindStringSubmatch(text); len(m) >= 3 {
+		nextH, err := strconv.Atoi(m[1])
+		if err == nil && nextH >= 1 && nextH <= 24 {
+			h := nextH - 1
+			if nextH == 1 {
+				if strings.ToLower(m[2]) == "siang" {
+					h = 12
+				} else {
+					h = 0
+				}
+			} else {
+				h = applyIndonesianHourPeriod(h, m[2])
+			}
+			if h >= 0 && h <= 23 {
+				return fmt.Sprintf("%02d:30", h)
+			}
+		}
+	}
+	// 2. "jam 08.30 malam" -> 20:30, "pukul 7 pagi" -> 07:00, "jam 12 malam" -> 00:00
+	if m := spokenClockRegex.FindStringSubmatch(text); len(m) >= 4 {
+		h, err := strconv.Atoi(m[1])
+		if err == nil {
+			min := 0
+			if m[2] != "" {
+				mv, err2 := strconv.Atoi(m[2])
+				if err2 != nil || mv < 0 || mv > 59 {
+					return ""
+				}
+				min = mv
+			}
+			h = applyIndonesianHourPeriod(h, m[3])
+			if h >= 0 && h <= 23 {
+				return fmt.Sprintf("%02d:%02d", h, min)
+			}
+		}
+	}
+	// 3. Receipt clock with explicit TZ: "14:25:10 WIB"
+	if m := receiptClockTZRegex.FindStringSubmatch(text); len(m) >= 3 {
+		h, _ := strconv.Atoi(m[1])
+		min, _ := strconv.Atoi(m[2])
+		if h >= 0 && h <= 23 && min >= 0 && min <= 59 {
+			return fmt.Sprintf("%02d:%02d", h, min)
+		}
+	}
+	// 4. Bare receipt timestamp with colon: "27 Des 2026 • 20:34"
+	if m := receiptClockRegex.FindStringSubmatch(text); len(m) >= 3 {
+		h, _ := strconv.Atoi(m[1])
+		min, _ := strconv.Atoi(m[2])
+		if h >= 0 && h <= 23 && min >= 0 && min <= 59 {
+			return fmt.Sprintf("%02d:%02d", h, min)
+		}
+	}
+	return ""
+}
+
 func (s *ToolsService) parseReceiptWithGemini(ctx context.Context, in ReceiptInput, wallets []domain.Wallet, rules map[string]string) (*DraftTransaction, error) {
 	if s.geminiAPIKey == "" || len(in.ImageBytes) == 0 {
 		return nil, fmt.Errorf("gemini vision tidak aktif")
@@ -738,11 +848,12 @@ func (s *ToolsService) parseReceiptWithGemini(ctx context.Context, in ReceiptInp
 			"ATURAN WAJIB:\n"+
 			"1. Pilih TOTAL AKHIR yang benar-benar dibayar/ditransfer (BUKAN subtotal sebelum diskon, BUKAN uang tunai/kembalian, BUKAN saldo akhir).\n"+
 			"2. Koma (,) dan titik (.) pada angka Indonesia adalah pemisah ribuan. Kembalikan amount dan price sebagai integer rupiah tanpa desimal.\n"+
-			"3. Jangan mengarang nominal atau tanggal. Jika tidak terbaca, isi amount: 0 dan date: \"\".\n"+
-			"4. Ekstrak daftar item belanja jika terlihat di struk (name, qty, price) ke array items. Jika screenshot transfer bank, isi items: [].\n"+
-			"5. Daftar wallet keluarga yang tersedia: %s.\n"+
-			"6. Ikuti koreksi kategori yang sudah dipelajari dari user berikut:\n%s\n"+
-			"7. Isi confidence ('high'|'medium'|'low') dan reasoning singkat 1 kalimat Bahasa Indonesia menjelaskan angka mana yang dipilih sebagai total.",
+			"3. Jangan mengarang nominal, tanggal, atau jam. Jika tidak terbaca, isi amount: 0, date: \"\", dan time: \"\".\n"+
+			"4. Ekstrak JAM transaksi ke field time dalam format 24 jam \"HH:MM\" bila tertera pada struk/bukti (contoh: DANA \"27 Des 2026 • 20:34\" => \"20:34\", BCA \"14:25:10 WIB\" => \"14:25\"). Kosongkan \"\" jika tidak tercetak.\n"+
+			"5. Ekstrak daftar item belanja jika terlihat di struk (name, qty, price) ke array items. Jika screenshot transfer bank, isi items: [].\n"+
+			"6. Daftar wallet keluarga yang tersedia: %s.\n"+
+			"7. Ikuti koreksi kategori yang sudah dipelajari dari user berikut:\n%s\n"+
+			"8. Isi confidence ('high'|'medium'|'low') dan reasoning singkat 1 kalimat Bahasa Indonesia menjelaskan angka mana yang dipilih sebagai total.",
 		strings.Join(walletNames, ", "),
 		rulesBlock,
 	)
@@ -757,6 +868,7 @@ func (s *ToolsService) parseReceiptWithGemini(ctx context.Context, in ReceiptInp
 			"book":            map[string]any{"type": "STRING", "enum": []string{"keluarga", "usaha"}},
 			"amount":          map[string]any{"type": "INTEGER"},
 			"date":            map[string]any{"type": "STRING"},
+			"time":            map[string]any{"type": "STRING"},
 			"merchant":        map[string]any{"type": "STRING"},
 			"category":        map[string]any{"type": "STRING"},
 			"allocationGroup": map[string]any{"type": "STRING", "enum": []string{"needs", "wants", "savings"}},
@@ -778,7 +890,7 @@ func (s *ToolsService) parseReceiptWithGemini(ctx context.Context, in ReceiptInp
 				},
 			},
 		},
-		"required": []string{"type", "book", "amount", "date", "merchant", "category", "allocationGroup", "walletHint", "toWalletHint", "note", "confidence", "reasoning", "items"},
+		"required": []string{"type", "book", "amount", "date", "time", "merchant", "category", "allocationGroup", "walletHint", "toWalletHint", "note", "confidence", "reasoning", "items"},
 	}
 
 	reqBody := map[string]any{
@@ -881,6 +993,7 @@ func (s *ToolsService) parseReceiptWithGemini(ctx context.Context, in ReceiptInp
 		Book            string            `json:"book"`
 		Amount          int64             `json:"amount"`
 		Date            string            `json:"date"`
+		Time            string            `json:"time"`
 		Merchant        string            `json:"merchant"`
 		Category        string            `json:"category"`
 		AllocationGroup string            `json:"allocationGroup"`
@@ -914,6 +1027,10 @@ func (s *ToolsService) parseReceiptWithGemini(ctx context.Context, in ReceiptInp
 	date := strings.TrimSpace(parsed.Date)
 	if !isoDateRegex.MatchString(date) {
 		date = time.Now().Format("2006-01-02")
+	}
+	txTime := normalizeTxHHMM(parsed.Time)
+	if txTime == "" {
+		txTime = extractSpokenOrReceiptTime(in.OCRText + "\n" + in.TextHint)
 	}
 
 	var src, dst *domain.Wallet
@@ -980,6 +1097,7 @@ func (s *ToolsService) parseReceiptWithGemini(ctx context.Context, in ReceiptInp
 		Amount:               parsed.Amount,
 		Note:                 note,
 		Date:                 date,
+		Time:                 txTime,
 		Merchant:             strings.TrimSpace(parsed.Merchant),
 		Items:                parsed.Items,
 		ExtractionSource:     "gemini",
@@ -1020,6 +1138,10 @@ func (s *ToolsService) ParseReceipt(ctx context.Context, familyID string, in Rec
 			}
 			if _, ruleCat := matchCategoryRule(rules, draft.Merchant+" "+draft.Note+" "+strings.Join(itemNames, " ")); ruleCat != "" {
 				draft.Category = ruleCat
+			}
+			draft.Time = normalizeTxHHMM(draft.Time)
+			if draft.Time == "" {
+				draft.Time = extractSpokenOrReceiptTime(in.OCRText + "\n" + in.TextHint)
 			}
 			draft.RequiresConfirmation = true
 			return draft, nil
@@ -1068,6 +1190,7 @@ func (s *ToolsService) ParseReceipt(ctx context.Context, familyID string, in Rec
 	}
 
 	date := extractReceiptDate(combined)
+	txTime := extractSpokenOrReceiptTime(combined)
 	srcWallet, dstWallet := detectWallets(combined, wallets)
 
 	txType := "expense"
@@ -1135,6 +1258,7 @@ func (s *ToolsService) ParseReceipt(ctx context.Context, familyID string, in Rec
 		Amount:               amount,
 		Note:                 note,
 		Date:                 date,
+		Time:                 txTime,
 		ExtractionSource:     source,
 		RawText:              trimSnippet(ocrText, 240),
 		RequiresConfirmation: true,

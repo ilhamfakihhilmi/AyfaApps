@@ -28,7 +28,7 @@ import {
 import { useApp } from '../../app/AppContext';
 import { api } from '../../lib/api';
 import { requestPushNotificationPermission } from '../../lib/firebase';
-import { currentMonthKey, formatDate, formatMonthLabel, formatRupiah, todayKey } from '../../lib/format';
+import { currentMonthKey, currentTimeKey, formatDate, formatMonthLabel, formatRupiah, todayKey } from '../../lib/format';
 import { consumeSharedReceipt, extractTextWithOCR } from '../../lib/shareTarget';
 import { useSmartVoice } from '../../hooks/useSmartVoice';
 import { VoiceAssistPanel } from '../../components/VoiceAssistPanel';
@@ -125,7 +125,12 @@ export function PraktisPage() {
       try {
         const res = await api.post(`/families/${familyId}/ai/chat`, { message: text, history });
         setMessages((m) => [...m, { role: 'assistant', text: res.reply, model: res.model || '' }]);
-        if (res.draftTransaction) setAiDraft(res.draftTransaction);
+        if (res.draftTransaction) {
+          setAiDraft({
+            ...res.draftTransaction,
+            time: res.draftTransaction.time || currentTimeKey(),
+          });
+        }
       } catch (err) {
         toast(err.message, 'error');
       } finally {
@@ -209,6 +214,7 @@ export function PraktisPage() {
         amount,
         note: (draft.note || '').trim(),
         date: draft.date || todayKey(),
+        time: draft.time || currentTimeKey(),
       });
       toast('Transaksi dikonfirmasi & berhasil disimpan!', 'success');
       clearFn(null);
@@ -299,7 +305,10 @@ export function PraktisPage() {
         if (ocrText) fd.append('ocrText', ocrText);
 
         const res = await api.upload(`/families/${familyId}/tools/scan-receipt`, fd);
-        setScanDraft(res.draftTransaction);
+        setScanDraft({
+          ...res.draftTransaction,
+          time: res.draftTransaction?.time || currentTimeKey(),
+        });
         toast(res.message, res.draftTransaction?.amount > 0 ? 'success' : 'info');
       } catch (err) {
         toast(err.message, 'error');
@@ -619,6 +628,10 @@ export function PraktisPage() {
                   </div>
                   <MoneyInput label="Nominal" value={aiDraft.amount} onChange={(v) => setAiDraft({ ...aiDraft, amount: v })} />
                   <div className="grid grid-cols-2 gap-2">
+                    <Input label="Tanggal" type="date" value={aiDraft.date || todayKey()} onChange={(e) => setAiDraft({ ...aiDraft, date: e.target.value })} />
+                    <Input label="Jam" type="time" value={aiDraft.time || currentTimeKey()} onChange={(e) => setAiDraft({ ...aiDraft, time: e.target.value })} />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
                     <Input label="Kategori" value={aiDraft.category} onChange={(e) => setAiDraft({ ...aiDraft, category: e.target.value })} />
                     <Select label="Wallet" value={aiDraft.walletId} onChange={(e) => setAiDraft({ ...aiDraft, walletId: e.target.value })} options={wallets.map((w) => ({ value: w.id, label: w.name }))} />
                   </div>
@@ -822,8 +835,9 @@ export function PraktisPage() {
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <Input label="Tanggal" type="date" value={scanDraft.date || todayKey()} onChange={(e) => setScanDraft({ ...scanDraft, date: e.target.value })} />
-                <Input label="Kategori" value={scanDraft.category} onChange={(e) => setScanDraft({ ...scanDraft, category: e.target.value })} />
+                <Input label="Jam" type="time" value={scanDraft.time || currentTimeKey()} onChange={(e) => setScanDraft({ ...scanDraft, time: e.target.value })} />
               </div>
+              <Input label="Kategori" value={scanDraft.category} onChange={(e) => setScanDraft({ ...scanDraft, category: e.target.value })} />
               <Input label="Catatan" value={scanDraft.note} onChange={(e) => setScanDraft({ ...scanDraft, note: e.target.value })} />
               <div className="grid grid-cols-2 gap-2">
                 <Button variant="ghost" onClick={() => setScanDraft(null)}>Batal</Button>

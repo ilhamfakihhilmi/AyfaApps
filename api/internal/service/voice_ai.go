@@ -50,6 +50,7 @@ type VoiceRawOutput struct {
 	ToWalletHint        string `json:"toWalletHint"`
 	Note                string `json:"note"`
 	Date                string `json:"date"`
+	Time                string `json:"time"`
 	Title               string `json:"title"`
 	StartAt             string `json:"startAt"`
 	EndAt               string `json:"endAt"`
@@ -323,10 +324,10 @@ func (s *ToolsService) parseVoiceWithGemini(ctx context.Context, in VoiceParseIn
 			"ATURAN WAJIB:\n"+
 			"1. Angka lisan Indonesia: 'seratus empat puluh lima ribu' = 145000, 'dua setengah juta' = 2500000, '650rb' = 650000. Semua nominal/amount/odometerKm/nextServiceKm harus integer tanpa desimal.\n"+
 			"2. Jangan pernah mengarang angka, nominal, tanggal, atau KM yang tidak disebut user. Jika tidak ada, isi 0 atau \"\".\n"+
-			"3. Format tanggal: YYYY-MM-DD (untuk date, dueDate, nextMaintenanceDate, warrantyUntil). Format waktu acara: YYYY-MM-DDTHH:MM (untuk startAt, endAt). Hitung tanggal relatif (besok, lusa, kemarin, kamis depan, 3 bulan lagi) berdasarkan hari ini (%s, %s WIB).\n"+
+			"3. Format tanggal: YYYY-MM-DD (untuk date, dueDate, nextMaintenanceDate, warrantyUntil). Format jam transaksi: \"HH:MM\" 24-jam (field time). WAJIB konversi keterangan waktu Indonesia ke 24 jam: 'jam 08.30 malam' => '20:30', 'jam 8 malam' => '20:00', 'pukul 7 pagi' => '07:00', 'jam 2 siang' => '14:00', 'jam 5 sore' => '17:00', 'jam setengah 9 malam' => '20:30', 'jam 12 malam' => '00:00', 'jam 12 siang' => '12:00'. Jika user tidak menyebut jam, isi time: \"\". Jika user menyebut nominal uang (contoh: 'makan malam Rp20.000 jam 08.30 malam'), intent tetap \"transaction\" (BUKAN calendar_agenda)! Format waktu acara calendar_agenda: YYYY-MM-DDTHH:MM (untuk startAt, endAt). Hitung tanggal relatif (besok, lusa, kemarin, kamis depan, 3 bulan lagi) berdasarkan hari ini (%s, %s WIB).\n"+
 			"4. Untuk maintenance_servis: jika user menyebut biaya servis, isi amount = biaya servis (rupiah) dan walletHint = metode bayar jika disebut.\n"+
 			"5. Gunakan aturan kategori yang dipelajari user bila kata kunci cocok. Untuk makanan & minuman (seperti seblak, kebab, kopi, bakso, mie, jajan, boba), gunakan kategori \"Makan & Minum\".\n"+
-			"6. Isi note/description secara ringkas dan rapi dalam Bahasa Indonesia (jangan sekadar mengulang kata pengisi seperti 'tadi habis').\n"+
+			"6. Isi note/description secara ringkas dan rapi dalam Bahasa Indonesia (hapus kata pengisi seperti 'tadi habis' dan frasa jam/tanggal yang sudah dipindah ke field date/time).\n"+
 			"7. Untuk field opsional berikut, isi dengan nilai yang diizinkan atau \"\" jika tidak relevan dengan intent:\n"+
 			"   - txType: expense | income | transfer\n"+
 			"   - book: keluarga | usaha\n"+
@@ -379,6 +380,7 @@ func (s *ToolsService) parseVoiceWithGemini(ctx context.Context, in VoiceParseIn
 			"toWalletHint":        map[string]any{"type": "STRING"},
 			"note":                map[string]any{"type": "STRING"},
 			"date":                map[string]any{"type": "STRING"},
+			"time":                map[string]any{"type": "STRING"},
 			"title":               map[string]any{"type": "STRING"},
 			"startAt":             map[string]any{"type": "STRING"},
 			"endAt":               map[string]any{"type": "STRING"},
@@ -401,7 +403,7 @@ func (s *ToolsService) parseVoiceWithGemini(ctx context.Context, in VoiceParseIn
 		"required": []string{
 			"intent", "confidence", "reasoning",
 			"txType", "book", "amount", "category", "allocationGroup",
-			"walletHint", "toWalletHint", "note", "date",
+			"walletHint", "toWalletHint", "note", "date", "time",
 			"title", "startAt", "endAt", "location",
 			"dueDate", "assigneeName", "priority", "quantity", "url",
 			"vehicleHint", "plateNumber", "vehicleKind", "odometerKm", "nextServiceKm",
@@ -697,6 +699,11 @@ func normalizeVoiceResult(in VoiceParseInput, famCtx VoiceFamilyContext, raw *Vo
 			}
 		}
 
+		txTime := normalizeTxHHMM(raw.Time)
+		if txTime == "" {
+			txTime = extractSpokenOrReceiptTime(in.Transcript)
+		}
+
 		res.Transaction = &DraftTransaction{
 			Type:                 txType,
 			Book:                 book,
@@ -709,6 +716,7 @@ func normalizeVoiceResult(in VoiceParseInput, famCtx VoiceFamilyContext, raw *Vo
 			Amount:               amount,
 			Note:                 note,
 			Date:                 cleanVoiceDate(raw.Date, todayStr),
+			Time:                 txTime,
 			ExtractionSource:     source,
 			ExtractionModel:      usedModel,
 			Confidence:           conf,
@@ -726,6 +734,11 @@ func normalizeVoiceResult(in VoiceParseInput, famCtx VoiceFamilyContext, raw *Vo
 			title = in.Transcript
 		}
 		defaultStart := famCtx.NowWIB.Add(time.Hour)
+		if spokenT := extractSpokenOrReceiptTime(in.Transcript); spokenT != "" {
+			if pt, err := time.ParseInLocation("15:04", spokenT, wibZone); err == nil {
+				defaultStart = time.Date(defaultStart.Year(), defaultStart.Month(), defaultStart.Day(), pt.Hour(), pt.Minute(), 0, 0, wibZone)
+			}
+		}
 		startAt := cleanVoiceDateTime(raw.StartAt, defaultStart)
 		endAt := strings.TrimSpace(raw.EndAt)
 		if len(endAt) >= 16 && voiceDateTimeRegex.MatchString(endAt[:16]) {
@@ -909,6 +922,10 @@ func normalizeVoiceResult(in VoiceParseInput, famCtx VoiceFamilyContext, raw *Vo
 			if _, ruleCat := matchCategoryRule(famCtx.CategoryRules, in.Transcript+" "+txNote); ruleCat != "" {
 				txCat = ruleCat
 			}
+			txTime := normalizeTxHHMM(raw.Time)
+			if txTime == "" {
+				txTime = extractSpokenOrReceiptTime(in.Transcript)
+			}
 			res.Transaction = &DraftTransaction{
 				Type:                 "expense",
 				Book:                 "keluarga",
@@ -919,6 +936,7 @@ func normalizeVoiceResult(in VoiceParseInput, famCtx VoiceFamilyContext, raw *Vo
 				Amount:               cost,
 				Note:                 txNote,
 				Date:                 svcDate,
+				Time:                 txTime,
 				ExtractionSource:     source,
 				ExtractionModel:      usedModel,
 				Confidence:           conf,
@@ -1068,6 +1086,7 @@ var (
 func stripDatesForAmount(text string) string {
 	s := voiceDatePhraseRe.ReplaceAllString(text, " ")
 	s = voiceDayMonthRe.ReplaceAllString(s, " ")
+	s = halfHourSpokenRegex.ReplaceAllString(s, " ")
 	s = voiceTimeRegex.ReplaceAllString(s, " ")
 	s = voiceRelPhraseRe.ReplaceAllString(s, " ")
 	return s
@@ -1090,8 +1109,17 @@ func parseVoiceLocalFallback(in VoiceParseInput, famCtx VoiceFamilyContext) *Voi
 	lower := strings.ToLower(msg)
 	dateStr, dateFound := parseVoiceFutureDateLocal(msg, famCtx.NowWIB)
 
+	km := parseVoiceKmLocal(msg)
+	cleanedForAmount := stripDatesForAmount(msg)
+	if km > 0 {
+		cleanedForAmount = voiceKmRegex.ReplaceAllString(cleanedForAmount, " ")
+	}
+	amount := parseIndonesianAmount(cleanedForAmount)
+	spokenTime := extractSpokenOrReceiptTime(msg)
+
 	intent := in.Context
 	if intent == "auto" {
+		hasExplicitCalendarKW := strings.Contains(lower, "ingatkan") || strings.Contains(lower, "jadwal") || strings.Contains(lower, "agenda") || strings.Contains(lower, "janji") || strings.Contains(lower, "imunisasi") || strings.Contains(lower, "kontrol dokter")
 		switch {
 		case strings.Contains(lower, "servis") || strings.Contains(lower, "service") || strings.Contains(lower, "ganti oli") || strings.Contains(lower, "bengkel") || strings.Contains(lower, "tune up"):
 			intent = "maintenance_servis"
@@ -1103,19 +1131,13 @@ func parseVoiceLocalFallback(in VoiceParseInput, famCtx VoiceFamilyContext) *Voi
 			intent = "calendar_belanja"
 		case strings.Contains(lower, "jangan lupa") || strings.Contains(lower, "to-do") || strings.Contains(lower, "todo") || strings.Contains(lower, "tugas"):
 			intent = "calendar_todo"
-		case strings.Contains(lower, "ingatkan") || strings.Contains(lower, "jadwal") || strings.Contains(lower, "agenda") || strings.Contains(lower, "janji") || strings.Contains(lower, "imunisasi") || strings.Contains(lower, "kontrol dokter") || voiceTimeRegex.MatchString(lower) || ((dateFound || strings.Contains(lower, "tanggal") || strings.Contains(lower, "tgl")) && !strings.Contains(lower, "beli") && !strings.Contains(lower, "bayar") && !strings.Contains(lower, "gaji") && !strings.Contains(lower, "transfer") && !strings.Contains(lower, "jual") && !strings.Contains(lower, "omzet") && !strings.Contains(lower, "terima") && !strings.Contains(lower, "masuk")):
+		case hasExplicitCalendarKW || ((voiceTimeRegex.MatchString(lower) || spokenTime != "") && amount < 1000) || ((dateFound || strings.Contains(lower, "tanggal") || strings.Contains(lower, "tgl")) && amount < 1000 && !strings.Contains(lower, "beli") && !strings.Contains(lower, "bayar") && !strings.Contains(lower, "gaji") && !strings.Contains(lower, "transfer") && !strings.Contains(lower, "jual") && !strings.Contains(lower, "omzet") && !strings.Contains(lower, "terima") && !strings.Contains(lower, "masuk")):
 			intent = "calendar_agenda"
 		default:
 			intent = "transaction"
 		}
 	}
 
-	km := parseVoiceKmLocal(msg)
-	cleanedForAmount := stripDatesForAmount(msg)
-	if km > 0 {
-		cleanedForAmount = voiceKmRegex.ReplaceAllString(cleanedForAmount, " ")
-	}
-	amount := parseIndonesianAmount(cleanedForAmount)
 	if intent != "transaction" && amount < 1000 {
 		amount = 0
 	}
@@ -1126,6 +1148,7 @@ func parseVoiceLocalFallback(in VoiceParseInput, famCtx VoiceFamilyContext) *Voi
 		Reasoning:  "Dianalisis otomatis dengan parser lokal (mode offline/cadangan).",
 		Amount:     amount,
 		Date:       dateStr,
+		Time:       spokenTime,
 		Note:       msg,
 		Title:      msg,
 		OdometerKm: km,
@@ -1165,18 +1188,10 @@ func parseVoiceLocalFallback(in VoiceParseInput, famCtx VoiceFamilyContext) *Voi
 
 	case "calendar_agenda":
 		hour, minute := 9, 0
-		if tm := voiceTimeRegex.FindStringSubmatch(lower); len(tm) >= 4 {
-			h, _ := strconv.Atoi(tm[1])
-			m, _ := strconv.Atoi(tm[2])
-			period := tm[3]
-			if (period == "sore" || period == "malam") && h < 12 {
-				h += 12
-			} else if period == "siang" && h >= 1 && h <= 5 {
-				h += 12
-			} else if period == "pagi" && h == 12 {
-				h = 0
+		if spokenTime != "" {
+			if pt, err := time.ParseInLocation("15:04", spokenTime, wibZone); err == nil {
+				hour, minute = pt.Hour(), pt.Minute()
 			}
-			hour, minute = h, m
 		}
 		out.StartAt = fmt.Sprintf("%sT%02d:%02d", dateStr, hour, minute)
 		if t, err := time.ParseInLocation("2006-01-02T15:04", out.StartAt, wibZone); err == nil {

@@ -254,6 +254,10 @@ func (s *ToolsService) hydrateChatDraft(ctx context.Context, familyID, rawMsg st
 	if _, err := time.Parse("2006-01-02", date); err != nil {
 		date = parseRelativeDate(rawMsg, time.Now())
 	}
+	txTime := normalizeTxHHMM(tx.Time)
+	if txTime == "" {
+		txTime = extractSpokenOrReceiptTime(rawMsg)
+	}
 	return &DraftTransaction{
 		Type:                 txType,
 		Book:                 book,
@@ -266,6 +270,7 @@ func (s *ToolsService) hydrateChatDraft(ctx context.Context, familyID, rawMsg st
 		Amount:               tx.Amount,
 		Note:                 note,
 		Date:                 date,
+		Time:                 txTime,
 		RequiresConfirmation: true,
 	}
 }
@@ -334,6 +339,7 @@ func (s *ToolsService) buildRegexDraft(ctx context.Context, familyID, msg string
 		Amount:               amount,
 		Note:                 msg,
 		Date:                 parseRelativeDate(msg, time.Now()),
+		Time:                 extractSpokenOrReceiptTime(msg),
 		RequiresConfirmation: true,
 	}
 }
@@ -397,8 +403,8 @@ TUGAS UTAMA — Tentukan "intent":
    - WAJIB jawab langsung dengan merujuk kategori & nominal Rupiah asli dari snapshot di atas.
    - Berikan langkah konkret & angka target yang realistis.
    - JANGAN mengarang angka atau membuat draf transaksi! Kosongkan field "transaction".
-2. intent = "record_transaction": HANYA jika user secara eksplisit ingin MENCATAT transaksi baru (contoh: "beli kopi 45rb gopay", "gaji 10jt masuk bca", "transfer 500rb bca ke dana").
-   - Isi field "transaction" lengkap dengan angka integer Rupiah (tanpa titik/koma).
+2. intent = "record_transaction": HANYA jika user secara eksplisit ingin MENCATAT transaksi baru (contoh: "beli kopi 45rb gopay", "makan malam 20rb jam 08.30 malam", "gaji 10jt masuk bca", "transfer 500rb bca ke dana").
+   - Isi field "transaction" lengkap dengan angka integer Rupiah (tanpa titik/koma) dan "time" dalam format 24 jam "HH:MM" jika user menyebut jam (konversi pagi/siang/sore/malam, mis. "jam 08.30 malam" => "20:30", "jam setengah 9 malam" => "20:30"); kosongkan "" bila tidak disebut.
 
 Riwayat percakapan singkat:
 %s
@@ -422,6 +428,7 @@ Pesan terbaru user:
 					"toWalletName":    map[string]any{"type": "STRING"},
 					"note":            map[string]any{"type": "STRING"},
 					"date":            map[string]any{"type": "STRING"},
+					"time":            map[string]any{"type": "STRING"},
 				},
 			},
 		},

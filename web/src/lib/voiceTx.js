@@ -1,5 +1,5 @@
-import { todayKey } from './format';
-import { isMediaRecorderSupported, pickAudioRecorderMimeType } from './voiceAssist';
+import { todayKey } from './format.js';
+import { isMediaRecorderSupported, pickAudioRecorderMimeType } from './voiceAssist.js';
 
 export function isSpeechRecognitionSupported() {
   return typeof window !== 'undefined' && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
@@ -409,9 +409,59 @@ function matchWallets(text, wallets = []) {
   return hits.map((h) => h.id);
 }
 
+function applyIdHourPeriod(hour, period) {
+  const p = String(period || '').toLowerCase();
+  if ((p === 'pagi' || p === 'subuh') && hour === 12) return 0;
+  if (p === 'siang' && hour >= 1 && hour <= 5) return hour + 12;
+  if (p === 'sore' && hour >= 1 && hour <= 11) return hour + 12;
+  if (p === 'malam') {
+    if (hour === 12) return 0;
+    if (hour >= 1 && hour <= 11) return hour + 12;
+  }
+  return hour;
+}
+
+function stripSpokenTimePhrases(text) {
+  return String(text || '')
+    .replace(/(?:jam|pukul)\s+setengah\s+\d{1,2}\s*(?:pagi|siang|sore|malam|subuh)?\b/gi, ' ')
+    .replace(/(?:jam|pukul)\s*\d{1,2}(?:[:.]\d{2})?\s*(?:pagi|siang|sore|malam|subuh|wib|wita|wit)?\b/gi, ' ');
+}
+
+export function parseVoiceTime(text) {
+  const s = String(text || '');
+  if (!s.trim()) return '';
+  const halfMatch = s.match(/(?:jam|pukul)\s+setengah\s+(\d{1,2})\s*(pagi|siang|sore|malam|subuh)?\b/i);
+  if (halfMatch) {
+    const nextH = parseInt(halfMatch[1], 10);
+    if (nextH >= 1 && nextH <= 24) {
+      let h = nextH === 1 ? (String(halfMatch[2] || '').toLowerCase() === 'siang' ? 12 : 0) : nextH - 1;
+      if (nextH !== 1) h = applyIdHourPeriod(h, halfMatch[2]);
+      if (h >= 0 && h <= 23) return `${String(h).padStart(2, '0')}:30`;
+    }
+  }
+  const clockMatch = s.match(/(?:jam|pukul)\s*(\d{1,2})(?:[:.](\d{2}))?\s*(pagi|siang|sore|malam|subuh|wib|wita|wit)?\b/i);
+  if (clockMatch) {
+    let h = parseInt(clockMatch[1], 10);
+    const min = clockMatch[2] ? parseInt(clockMatch[2], 10) : 0;
+    if (min >= 0 && min <= 59) {
+      h = applyIdHourPeriod(h, clockMatch[3]);
+      if (h >= 0 && h <= 23) return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+    }
+  }
+  const tzMatch = s.match(/\b([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?\s*(?:wib|wita|wit)\b/i);
+  if (tzMatch) {
+    return `${String(parseInt(tzMatch[1], 10)).padStart(2, '0')}:${tzMatch[2]}`;
+  }
+  const bareMatch = s.match(/(?:^|[\s•|,;])([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?(?:\s|$|[,;|•])/);
+  if (bareMatch) {
+    return `${String(parseInt(bareMatch[1], 10)).padStart(2, '0')}:${bareMatch[2]}`;
+  }
+  return '';
+}
+
 export function parseVoiceTransactionLocal(text, wallets = []) {
   const msg = String(text || '').trim();
-  const amount = parseAmount(msg);
+  const amount = parseAmount(stripSpokenTimePhrases(msg));
   if (!amount || amount <= 0) return null;
 
   const lower = msg.toLowerCase();
@@ -501,6 +551,7 @@ export function parseVoiceTransactionLocal(text, wallets = []) {
     amount,
     note: msg,
     date: parseDate(msg),
+    time: parseVoiceTime(msg),
   };
 }
 
@@ -604,22 +655,16 @@ export function parseVoiceDate(text, now = new Date()) {
 
 export function parseVoiceDateTime(text, now = new Date()) {
   const { date, found } = parseVoiceDate(text, now);
-  const lower = String(text || '').toLowerCase();
   let hour = 9;
   let minute = 0;
 
-  const timeMatch = lower.match(/(?:jam|pukul)\s*(\d{1,2})(?:[:.](\d{2}))?\s*(pagi|siang|sore|malam)?/i);
-  if (timeMatch) {
-    hour = parseInt(timeMatch[1], 10);
-    minute = timeMatch[2] ? parseInt(timeMatch[2], 10) : 0;
-    const period = (timeMatch[3] || '').toLowerCase();
-    if ((period === 'siang' && hour >= 1 && hour <= 5) || ((period === 'sore' || period === 'malam') && hour >= 1 && hour <= 11)) {
-      hour += 12;
-    } else if (period === 'malam' && hour === 12) {
-      hour = 0;
+  const parsedTime = parseVoiceTime(text);
+  if (parsedTime) {
+    const [ph, pm] = parsedTime.split(':').map(Number);
+    if (!Number.isNaN(ph) && !Number.isNaN(pm)) {
+      hour = ph;
+      minute = pm;
     }
-    if (hour > 23) hour = 23;
-    if (minute > 59) minute = 0;
   }
 
   const [y, m, d] = date.split('-').map(Number);
@@ -941,6 +986,7 @@ export function parseVoiceAutoLocal(text, wallets = [], vehicles = [], defaultAs
     };
   }
 
+  const hasAmount = parseAmount(stripSpokenTimePhrases(msg)) >= 1000;
   if (
     lower.includes('ingatkan') ||
     lower.includes('jadwal') ||
@@ -948,7 +994,7 @@ export function parseVoiceAutoLocal(text, wallets = [], vehicles = [], defaultAs
     lower.includes('janji') ||
     lower.includes('imunisasi') ||
     lower.includes('kontrol dokter') ||
-    /\b(?:jam|pukul)\s*\d{1,2}\b/.test(lower)
+    (!hasAmount && /\b(?:jam|pukul)\s*(?:setengah\s+)?\d{1,2}\b/.test(lower))
   ) {
     return {
       ...metaBase,

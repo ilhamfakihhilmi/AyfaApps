@@ -253,6 +253,11 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
         draft.allocationGroup === 'wants' || draft.allocationGroup === 'savings' ? draft.allocationGroup : 'needs'
       );
       setValue('date', draft.date || todayKey(), { shouldValidate: true });
+      if (draft.time && /^\d{2}:\d{2}$/.test(draft.time)) {
+        setValue('time', draft.time, { shouldValidate: true });
+      } else {
+        setValue('time', currentTimeKey(), { shouldValidate: true });
+      }
       setValue('note', (draft.note || transcript || '').trim());
     },
     [setValue, wallets]
