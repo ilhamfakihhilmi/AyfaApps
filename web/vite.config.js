@@ -59,6 +59,7 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
       },
       manifest: {
+        id: '/',
         name: 'AyFa — Manajemen Keluarga',
         short_name: 'AyFa',
         description: 'Ruang manajemen keuangan, kalender, maintenance, dan kebersamaan keluarga suami & istri.',
@@ -71,17 +72,19 @@ export default defineConfig({
         start_url: '/',
         icons: [
           {
-            src: 'pwa-192x192.png',
+            src: '/pwa-192x192.png',
             sizes: '192x192',
             type: 'image/png',
+            purpose: 'any',
           },
           {
-            src: 'pwa-512x512.png',
+            src: '/pwa-512x512.png',
             sizes: '512x512',
             type: 'image/png',
+            purpose: 'any',
           },
           {
-            src: 'pwa-512x512.png',
+            src: '/pwa-512x512.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable',
@@ -98,7 +101,7 @@ export default defineConfig({
             files: [
               {
                 name: 'receipt',
-                accept: ['image/*', '.jpg', '.jpeg', '.png', '.webp'],
+                accept: ['image/*', 'image/jpeg', 'image/png', 'image/webp', '.jpg', '.jpeg', '.png', '.webp'],
               },
             ],
           },
