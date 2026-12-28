@@ -15,6 +15,7 @@ import { PraktisPage } from './features/praktis/PraktisPage';
 import { SiKecilPage } from './features/sikecil/SiKecilPage';
 import { SplashLoader } from './components/SplashLoader';
 import { GlobalActivityLoader } from './components/GlobalActivityLoader';
+import { UpdateBanner } from './components/UpdateBanner';
 import './index.css';
 
 const queryClient = new QueryClient({
@@ -64,6 +65,7 @@ function ProtectedRoutes() {
         )
       )}
       <GlobalActivityLoader />
+      <UpdateBanner />
       <SplashLoader visible={showSplash} />
     </>
   );

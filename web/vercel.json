@@ -40,6 +40,13 @@
       ]
     },
     {
+      "source": "/version.json",
+      "headers": [
+        { "key": "Content-Type", "value": "application/json" },
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+      ]
+    },
+    {
       "source": "/manifest.webmanifest",
       "headers": [
         { "key": "Content-Type", "value": "application/manifest+json" },
@@ -49,7 +56,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!api/|assets/|icons/|sw\\.js|registerSW\\.js|manifest\\.webmanifest|favicon\\.ico).*)",
+      "source": "/((?!api/|assets/|icons/|sw\\.js|registerSW\\.js|manifest\\.webmanifest|version\\.json|favicon\\.ico).*)",
       "destination": "/index.html"
     }
   ]

@@ -27,6 +27,7 @@ func TestPostgresSchemaDefinition(t *testing.T) {
 		"user_notification_prefs",
 		"user_device_tokens",
 		"user_notifications",
+		"schema_migrations",
 	}
 	for _, tbl := range requiredTables {
 		if !strings.Contains(postgresSchemaSQL, "CREATE TABLE IF NOT EXISTS "+tbl) {

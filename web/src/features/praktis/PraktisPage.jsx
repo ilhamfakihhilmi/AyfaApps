@@ -33,6 +33,7 @@ import { Input, MoneyInput, Select } from '../../components/FormFields';
 import { WARecapPanel } from './WARecapPanel';
 import { AutoCaptureCard } from './AutoCaptureCard';
 import { ClearTransactionsCard } from './ClearTransactionsCard';
+import { AppVersionCard } from './AppVersionCard';
 
 const TABS = [
   { id: 'ai', label: 'Chat AI' },
@@ -951,6 +952,8 @@ export function PraktisPage() {
               </div>
             </div>
           </Card>
+
+          <AppVersionCard />
         </div>
       )}
     </div>

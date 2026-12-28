@@ -23,6 +23,9 @@ export function AppProvider({ children }) {
   const [family, setFamily] = useState(null);
   const [mode, setMode] = useState('dev');
   const [storage, setStorage] = useState('memory');
+  const [apiVersion, setApiVersion] = useState('');
+  const [apiSpecVersion, setApiSpecVersion] = useState('v1');
+  const [schemaVersion, setSchemaVersion] = useState(1);
   const [aiVisionEnabled, setAiVisionEnabled] = useState(false);
   const [geminiModel, setGeminiModel] = useState('gemini-2.5-flash');
   const [webPushEnabled, setWebPushEnabled] = useState(false);
@@ -203,6 +206,9 @@ export function AppProvider({ children }) {
         const health = await api.get('/health');
         if (!cancelled && health?.mode) setMode(health.mode);
         if (!cancelled && health?.storage) setStorage(health.storage);
+        if (!cancelled && health?.version) setApiVersion(health.version);
+        if (!cancelled && health?.apiVersion) setApiSpecVersion(health.apiVersion);
+        if (!cancelled && health?.schemaVersion) setSchemaVersion(health.schemaVersion);
         if (!cancelled && typeof health?.aiVisionEnabled === 'boolean') {
           setAiVisionEnabled(health.aiVisionEnabled);
         }
@@ -404,6 +410,9 @@ export function AppProvider({ children }) {
     familyId: family?.id || '',
     mode,
     storage,
+    apiVersion,
+    apiSpecVersion,
+    schemaVersion,
     aiVisionEnabled,
     geminiModel,
     webPushEnabled,

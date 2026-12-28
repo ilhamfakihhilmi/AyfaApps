@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"ayfa-api/internal/middleware"
 	"ayfa-api/internal/repository"
 	"ayfa-api/internal/service"
+	"ayfa-api/internal/version"
 )
 
 type APIHandler struct {
@@ -71,6 +73,13 @@ func (h *APIHandler) storageType() string {
 	}
 }
 
+func (h *APIHandler) schemaVersion(ctx context.Context) int {
+	if pg, ok := h.store.(*repository.PostgresStore); ok {
+		return pg.SchemaVersion(ctx)
+	}
+	return 1
+}
+
 func (h *APIHandler) Health(c *gin.Context) {
 	hasRegistered := false
 	if h.appMode == "dev" {
@@ -88,7 +97,9 @@ func (h *APIHandler) Health(c *gin.Context) {
 		"app":                "AyFa",
 		"mode":               h.appMode,
 		"storage":            h.storageType(),
-		"version":            "1.0.0",
+		"version":            version.Version,
+		"apiVersion":         version.APIVersion,
+		"schemaVersion":      h.schemaVersion(c.Request.Context()),
 		"aiVisionEnabled":    h.tools.HasVisionAI(),
 		"geminiModel":        h.tools.GeminiModel(),
 		"webPushEnabled":     h.notif != nil && h.notif.HasWebPush(),

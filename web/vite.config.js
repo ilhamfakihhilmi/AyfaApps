@@ -1,10 +1,53 @@
+import fs from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const pkg = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+const buildTime = new Date().toISOString();
+const buildId = `${pkg.version}-${Math.floor(Date.now() / 1000)}`;
+const versionPayload = JSON.stringify({
+  version: pkg.version,
+  buildId,
+  builtAt: buildTime,
+});
+
+function emitVersionJsonPlugin() {
+  return {
+    name: 'ayfa-emit-version-json',
+    configureServer(server) {
+      server.middlewares.use('/version.json', (_req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.end(versionPayload);
+      });
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use('/version.json', (_req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.end(versionPayload);
+      });
+    },
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'version.json',
+        source: versionPayload,
+      });
+    },
+  };
+}
+
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+    __BUILD_ID__: JSON.stringify(buildId),
+    __BUILD_TIME__: JSON.stringify(buildTime),
+  },
   plugins: [
     react(),
+    emitVersionJsonPlugin(),
     VitePWA({
       strategies: 'injectManifest',
       srcDir: 'src',

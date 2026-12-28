@@ -8,6 +8,7 @@ import (
 	"ayfa-api/internal/middleware"
 	"ayfa-api/internal/repository"
 	"ayfa-api/internal/service"
+	"ayfa-api/internal/version"
 )
 
 func BuildRouter(cfg *config.Config, store repository.Store, fbAuth *auth.Client) *gin.Engine {
@@ -40,6 +41,11 @@ func BuildRouterWithMessaging(cfg *config.Config, store repository.Store, fbAuth
 	h.cloudTasksSecret = cfg.CloudTasksSecret
 
 	v1 := r.Group("/api/v1")
+	v1.Use(func(c *gin.Context) {
+		c.Header("X-Ayfa-App-Version", version.Version)
+		c.Header("X-Ayfa-API-Version", version.APIVersion)
+		c.Next()
+	})
 	v1.GET("/health", h.Health)
 	v1.GET("/reference/si-kecil", h.GetSiKecilReference)
 	v1.GET("/invites/preview", h.PreviewInvite)

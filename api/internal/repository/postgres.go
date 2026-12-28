@@ -129,6 +129,15 @@ CREATE TABLE IF NOT EXISTS user_notifications (
 	PRIMARY KEY (uid, id)
 );
 CREATE INDEX IF NOT EXISTS idx_unotif_recent ON user_notifications (uid, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+	version INT PRIMARY KEY,
+	name TEXT NOT NULL,
+	applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+INSERT INTO schema_migrations (version, name)
+VALUES (1, 'initial_ayfa_schema')
+ON CONFLICT (version) DO NOTHING;
 `
 
 type PostgresStore struct {
@@ -202,6 +211,14 @@ func (s *PostgresStore) EnsureSchema(ctx context.Context) error {
 		return err
 	}
 	return tx.Commit(schemaCtx)
+}
+
+func (s *PostgresStore) SchemaVersion(ctx context.Context) int {
+	var ver int
+	if err := s.pool.QueryRow(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&ver); err != nil || ver <= 0 {
+		return 1
+	}
+	return ver
 }
 
 func pgMapErr(err error) error {
