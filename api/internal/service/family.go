@@ -204,6 +204,7 @@ const maxHomeCoverImageLen = 650000
 
 var allowedHomeWidgets = map[string]bool{
 	"weather":        true,
+	"prayerTimes":    true,
 	"totalBalance":   true,
 	"freeCash":       true,
 	"netCashflow":    true,

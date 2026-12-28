@@ -308,7 +308,7 @@ func TestUpdateHomeCardSettings(t *testing.T) {
 			"city":       "Bandung",
 			"lat":        -6.9175,
 			"lon":        107.6191,
-			"widgets":    []string{"weather", "netCashflow", "monthlyExpense", "invalidWidget"},
+			"widgets":    []string{"weather", "prayerTimes", "netCashflow", "monthlyExpense", "invalidWidget"},
 		},
 	})
 	if wPut.Code != http.StatusOK {
@@ -333,8 +333,20 @@ func TestUpdateHomeCardSettings(t *testing.T) {
 	}
 	_ = json.Unmarshal(wMe.Body.Bytes(), &meRes)
 	hc := meRes.Data.Family.HomeCard
-	if hc == nil || hc.CoverImage != cover || hc.City != "Bandung" || len(hc.Widgets) != 3 {
+	if hc == nil || hc.CoverImage != cover || hc.City != "Bandung" || len(hc.Widgets) != 4 {
 		t.Fatalf("unexpected homeCard on /me: %+v", hc)
+	}
+	hasPrayer := false
+	for _, w := range hc.Widgets {
+		if w == "prayerTimes" {
+			hasPrayer = true
+		}
+		if w == "invalidWidget" {
+			t.Fatalf("invalidWidget should have been filtered out: %+v", hc.Widgets)
+		}
+	}
+	if !hasPrayer {
+		t.Fatalf("expected prayerTimes widget to be preserved: %+v", hc.Widgets)
 	}
 
 	// Subsequent settings update without homeCard must preserve existing homeCard
