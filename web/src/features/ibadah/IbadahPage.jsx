@@ -338,7 +338,7 @@ export function IbadahPage() {
       )}
 
       {audioState.playing && (
-        <Card className="p-3.5 bg-teal-deep text-white flex items-center justify-between gap-3">
+        <div className="rounded-2xl p-3.5 bg-teal-deep text-white shadow-soft flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <Volume2 className="w-5 h-5 text-coral animate-pulse shrink-0" />
             <p className="text-xs font-bold truncate">Sedang memutar {audioState.label}...</p>
@@ -346,7 +346,7 @@ export function IbadahPage() {
           <Button variant="coral" onClick={stopAdzan} className="text-[11px] min-h-[36px] px-3 shrink-0">
             <Square className="w-3.5 h-3.5" /> Stop
           </Button>
-        </Card>
+        </div>
       )}
 
       {/* Tabs */}

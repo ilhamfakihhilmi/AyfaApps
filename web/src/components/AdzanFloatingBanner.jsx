@@ -11,21 +11,22 @@ export function AdzanFloatingBanner() {
   const visible = audio.playing || audio.blocked;
 
   return (
-    <AnimatePresence>
-      {visible && (
-        <motion.div
-          key="ayfa-adzan-banner"
-          initial={{ opacity: 0, y: -18 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -18 }}
-          transition={{ duration: 0.2 }}
-          className={`fixed top-16 left-1/2 -translate-x-1/2 z-[90] w-[calc(100%-24px)] max-w-sm rounded-2xl shadow-xl border px-3.5 py-2.5 flex items-center justify-between gap-2.5 ${
-            audio.playing
-              ? 'bg-teal-deep text-white border-teal-mid'
-              : 'bg-amber-50 dark:bg-amber-950/90 text-amber-950 dark:text-amber-100 border-amber-300 dark:border-amber-700'
-          }`}
-          role="alert"
-        >
+    <div className="fixed top-16 inset-x-0 z-[90] flex justify-center px-3 pointer-events-none">
+      <AnimatePresence>
+        {visible && (
+          <motion.div
+            key="ayfa-adzan-banner"
+            initial={{ opacity: 0, y: -18 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -18 }}
+            transition={{ duration: 0.2 }}
+            className={`pointer-events-auto w-full max-w-sm rounded-2xl shadow-xl border px-3.5 py-2.5 flex items-center justify-between gap-2.5 ${
+              audio.playing
+                ? 'bg-teal-deep text-white border-teal-mid'
+                : 'bg-amber-50 dark:bg-amber-950/90 text-amber-950 dark:text-amber-100 border-amber-300 dark:border-amber-700'
+            }`}
+            role="alert"
+          >
           <div className="flex items-center gap-2.5 min-w-0">
             <span
               className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
@@ -66,8 +67,9 @@ export function AdzanFloatingBanner() {
               <Square className="w-3 h-3" /> Stop
             </button>
           </div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
   );
 }

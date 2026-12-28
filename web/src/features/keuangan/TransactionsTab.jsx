@@ -449,18 +449,19 @@ export function TransactionsTab({ compactHeader = false }) {
       />
 
       {/* Undo Delete Snackbar */}
-      <AnimatePresence>
-        {undoSnack && (
-          <motion.div
-            key={undoSnack.id}
-            initial={{ opacity: 0, y: 18, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 14, scale: 0.95 }}
-            transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-            role="status"
-            aria-live="polite"
-            className="fixed left-3.5 right-20 sm:left-1/2 sm:-translate-x-1/2 sm:right-auto sm:min-w-[320px] bottom-[calc(4.9rem+env(safe-area-inset-bottom))] z-50 rounded-2xl bg-slate-900 dark:bg-slate-800 text-white shadow-2xl px-4 py-3 flex items-center justify-between gap-3 border border-white/10"
-          >
+      <div className="fixed inset-x-0 bottom-[calc(4.9rem+env(safe-area-inset-bottom))] z-50 flex justify-start sm:justify-center px-3.5 pr-20 sm:px-4 pointer-events-none">
+        <AnimatePresence>
+          {undoSnack && (
+            <motion.div
+              key={undoSnack.id}
+              initial={{ opacity: 0, y: 18, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 14, scale: 0.95 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+              role="status"
+              aria-live="polite"
+              className="pointer-events-auto w-full sm:w-auto sm:min-w-[320px] max-w-sm rounded-2xl bg-slate-900 dark:bg-slate-800 text-white shadow-2xl px-4 py-3 flex items-center justify-between gap-3 border border-white/10"
+            >
             <p className="text-xs font-semibold truncate">
               <span className="font-bold">{undoSnack.label}</span> dihapus.
             </p>
@@ -471,9 +472,10 @@ export function TransactionsTab({ compactHeader = false }) {
             >
               <RotateCcw className="w-3.5 h-3.5" /> Urungkan
             </button>
-          </motion.div>
-        )}
-      </AnimatePresence>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
     </div>
   );
 }

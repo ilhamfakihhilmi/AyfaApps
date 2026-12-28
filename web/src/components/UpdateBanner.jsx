@@ -59,17 +59,18 @@ export function UpdateBanner() {
   };
 
   return (
-    <AnimatePresence>
-      {updateInfo && !dismissed && (
-        <motion.div
-          key="ayfa-update-banner"
-          initial={{ opacity: 0, y: 24, scale: 0.96 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 20, scale: 0.96 }}
-          transition={{ duration: 0.22 }}
-          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[95] w-[calc(100%-24px)] max-w-sm rounded-2xl bg-teal-deep text-white shadow-2xl border border-teal-mid/60 px-3.5 py-3 flex items-center justify-between gap-2.5"
-          role="status"
-        >
+    <div className="fixed bottom-24 inset-x-0 z-[95] flex justify-center px-3 pointer-events-none">
+      <AnimatePresence>
+        {updateInfo && !dismissed && (
+          <motion.div
+            key="ayfa-update-banner"
+            initial={{ opacity: 0, y: 24, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 20, scale: 0.96 }}
+            transition={{ duration: 0.22 }}
+            className="pointer-events-auto w-full max-w-sm rounded-2xl bg-teal-deep text-white shadow-2xl border border-teal-mid/60 px-3.5 py-3 flex items-center justify-between gap-2.5"
+            role="status"
+          >
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="w-8 h-8 rounded-xl bg-coral/90 flex items-center justify-center shrink-0">
               <Sparkles className="w-4 h-4 text-white" />
@@ -102,8 +103,9 @@ export function UpdateBanner() {
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
   );
 }
