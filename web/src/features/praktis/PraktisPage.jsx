@@ -134,8 +134,6 @@ export function PraktisPage() {
     [familyId, messages, toast]
   );
 
-  useEffect(() => () => chatSpeechRef.current?.abort(), []);
-
   useEffect(() => {
     const prefill = params.get('prompt');
     if (!prefill) return;
