@@ -5,7 +5,7 @@ import { BottomSheet } from '../../../components/BottomSheet';
 import { Input, MoneyInput, Select } from '../../../components/FormFields';
 import { Badge, Button } from '../../../components/UI';
 import { api } from '../../../lib/api';
-import { formatDate, formatRupiah } from '../../../lib/format';
+import { formatDate, formatRupiah, formatTxTime } from '../../../lib/format';
 import { categoriesForType, extractLearnKeywordClient, getCategoryVisual } from '../../../lib/txCategories';
 import { useApp } from '../../../app/AppContext';
 
@@ -38,6 +38,7 @@ export function TransactionDetailSheet({ tx, wallets = [], onClose, onDelete }) 
       allocationGroup: tx.allocationGroup || 'needs',
       amount: Math.trunc(Number(tx.amount || tx.amountIdr) || 0),
       date: tx.date || '',
+      time: formatTxTime(tx),
       note: tx.note || '',
     });
   }, [tx, wallets]);
@@ -58,6 +59,7 @@ export function TransactionDetailSheet({ tx, wallets = [], onClose, onDelete }) 
   const visual = getCategoryVisual(tx.category, tx.type);
   const Icon = visual.icon;
   const amountVal = tx.amountIdr || tx.amount || 0;
+  const txTime = formatTxTime(tx);
   const finalCategory = customCat.trim() || form.category;
   const categoryChanged =
     form.type !== 'transfer' &&
@@ -160,9 +162,11 @@ export function TransactionDetailSheet({ tx, wallets = [], onClose, onDelete }) 
             </div>
             <div className="flex items-center justify-between px-3.5 py-3">
               <span className="text-slate-500 flex items-center gap-1.5">
-                <Calendar className="w-3.5 h-3.5" /> Tanggal
+                <Calendar className="w-3.5 h-3.5" /> Tanggal &amp; Jam
               </span>
-              <span className="font-bold text-slate-800 dark:text-slate-100">{formatDate(tx.date)}</span>
+              <span className="font-bold text-slate-800 dark:text-slate-100 tabular-nums">
+                {formatDate(tx.date)}{txTime ? ` • ${txTime}` : ''}
+              </span>
             </div>
             <div className="flex items-center justify-between px-3.5 py-3">
               <span className="text-slate-500 flex items-center gap-1.5">
@@ -317,17 +321,24 @@ export function TransactionDetailSheet({ tx, wallets = [], onClose, onDelete }) 
               onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))}
               required
             />
-            <Select
-              label="Kelompok 50/30/20"
-              value={form.allocationGroup}
-              onChange={(e) => setForm((f) => ({ ...f, allocationGroup: e.target.value }))}
-              options={[
-                { value: 'needs', label: 'Kebutuhan (50%)' },
-                { value: 'wants', label: 'Keinginan (30%)' },
-                { value: 'savings', label: 'Tabungan (20%)' },
-              ]}
+            <Input
+              label="Jam"
+              type="time"
+              value={form.time}
+              onChange={(e) => setForm((f) => ({ ...f, time: e.target.value }))}
             />
           </div>
+
+          <Select
+            label="Kelompok 50/30/20"
+            value={form.allocationGroup}
+            onChange={(e) => setForm((f) => ({ ...f, allocationGroup: e.target.value }))}
+            options={[
+              { value: 'needs', label: 'Kebutuhan (50%)' },
+              { value: 'wants', label: 'Keinginan (30%)' },
+              { value: 'savings', label: 'Tabungan (20%)' },
+            ]}
+          />
 
           <Input
             label="Catatan / Merchant"

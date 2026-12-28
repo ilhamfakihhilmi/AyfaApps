@@ -158,3 +158,66 @@ func TestPINLockoutAndPrivateIsolation(t *testing.T) {
 		t.Fatalf("locked private space must reject even the correct PIN")
 	}
 }
+
+func TestTransactionTimeCreateDefaultAndUpdate(t *testing.T) {
+	ctx := context.Background()
+	store := repository.NewMemoryStore("", true)
+	fin := NewFinanceService(store)
+	actor := &domain.Member{UID: "uid-fakih", DisplayName: "Fakih", Role: "Suami"}
+
+	wallets, err := store.ListWallets(ctx, "fam-ayfa-demo", false)
+	if err != nil || len(wallets) == 0 {
+		t.Fatalf("expected seeded wallets: %v", err)
+	}
+	wID := wallets[0].ID
+
+	// 1. Explicit time
+	tx1, _, err := fin.CreateTransaction(ctx, "fam-ayfa-demo", &domain.Transaction{
+		Type:     "expense",
+		WalletID: wID,
+		Category: "Makan & Minum",
+		Amount:   25000,
+		Date:     "2026-12-28",
+		Time:     "19:45",
+	}, actor)
+	if err != nil || tx1.Time != "19:45" {
+		t.Fatalf("expected time 19:45, got %+v err=%v", tx1, err)
+	}
+
+	// 2. Empty time defaults to HH:MM
+	tx2, _, err := fin.CreateTransaction(ctx, "fam-ayfa-demo", &domain.Transaction{
+		Type:     "expense",
+		WalletID: wID,
+		Category: "Makan & Minum",
+		Amount:   15000,
+		Date:     "2026-12-28",
+	}, actor)
+	if err != nil || len(tx2.Time) != 5 || tx2.Time[2] != ':' {
+		t.Fatalf("expected default HH:MM time, got %+v err=%v", tx2, err)
+	}
+
+	// 3. Updating without time preserves existing time
+	kept, err := fin.UpdateTransaction(ctx, "fam-ayfa-demo", tx1.ID, &domain.Transaction{
+		Type:     "expense",
+		WalletID: wID,
+		Category: "Makan & Minum",
+		Amount:   30000,
+		Date:     "2026-12-28",
+	}, false, "", actor)
+	if err != nil || kept.Time != "19:45" {
+		t.Fatalf("expected preserved time 19:45, got %+v err=%v", kept, err)
+	}
+
+	// 4. Updating with explicit time changes it
+	updated, err := fin.UpdateTransaction(ctx, "fam-ayfa-demo", tx1.ID, &domain.Transaction{
+		Type:     "expense",
+		WalletID: wID,
+		Category: "Makan & Minum",
+		Amount:   30000,
+		Date:     "2026-12-28",
+		Time:     "21:15",
+	}, false, "", actor)
+	if err != nil || updated.Time != "21:15" {
+		t.Fatalf("expected updated time 21:15, got %+v err=%v", updated, err)
+	}
+}

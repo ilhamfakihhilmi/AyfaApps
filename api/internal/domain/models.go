@@ -128,6 +128,7 @@ type Transaction struct {
 	AmountIDR       int64      `json:"amountIdr" firestore:"amountIdr"`
 	Note            string     `json:"note" firestore:"note"`
 	Date            string     `json:"date" firestore:"date"` // YYYY-MM-DD
+	Time            string     `json:"time,omitempty" firestore:"time,omitempty"` // HH:MM
 	CreatedBy       string     `json:"createdBy" firestore:"createdBy"`
 	CreatedByName   string     `json:"createdByName" firestore:"createdByName"`
 	ReceiptRef      string     `json:"receiptRef,omitempty" firestore:"receiptRef"`

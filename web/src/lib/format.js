@@ -46,6 +46,22 @@ export function todayKey() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
+export function currentTimeKey(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
+  if (Number.isNaN(d.getTime())) return '00:00';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+export function formatTxTime(tx) {
+  const raw = String(tx?.time || '').trim();
+  if (/^\d{2}:\d{2}$/.test(raw)) return raw;
+  if (tx?.createdAt) {
+    const d = new Date(tx.createdAt);
+    if (!Number.isNaN(d.getTime())) return currentTimeKey(d);
+  }
+  return '';
+}
+
 export function daysUntil(dateStr) {
   if (!dateStr) return null;
   const target = new Date(dateStr.length === 10 ? `${dateStr}T00:00:00` : dateStr);

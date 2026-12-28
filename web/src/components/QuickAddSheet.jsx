@@ -26,7 +26,7 @@ import { parseVoiceAutoLocal } from '../lib/voiceTx';
 import { useSmartVoice } from '../hooks/useSmartVoice';
 import { VoiceAssistPanel } from './VoiceAssistPanel';
 import { extractLearnKeywordClient, suggestCategoryFromNote } from '../lib/txCategories';
-import { todayKey } from '../lib/format';
+import { currentTimeKey, todayKey } from '../lib/format';
 import { useApp } from '../app/AppContext';
 
 const schema = z
@@ -40,6 +40,7 @@ const schema = z
     amount: z.number().int().positive('Nominal harus lebih dari 0'),
     note: z.string().optional(),
     date: z.string().min(1, 'Tanggal wajib diisi'),
+    time: z.string().optional(),
   })
   .superRefine((vals, ctx) => {
     if (vals.type === 'transfer') {
@@ -194,6 +195,7 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
       amount: 0,
       note: '',
       date: todayKey(),
+      time: currentTimeKey(),
     },
   });
 
@@ -437,6 +439,8 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
       setRememberRule(false);
       return;
     }
+    setValue('date', todayKey(), { shouldValidate: false });
+    setValue('time', currentTimeKey(), { shouldValidate: false });
     if (autoVoice && !autoVoiceStartedRef.current) {
       autoVoiceStartedRef.current = true;
       const timer = setTimeout(() => {
@@ -524,6 +528,7 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
       amount: Math.trunc(Number(vals.amount) || 0),
       note: (vals.note || '').trim(),
       date: vals.date || todayKey(),
+      time: vals.time || currentTimeKey(),
       rawText: voiceApplied || '',
       clientTxId: generateClientTxId(),
     };
@@ -532,7 +537,7 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
       enqueueOfflineTx(payload);
       refreshOfflineCount();
       toast('Sedang offline — transaksi disimpan di antrean & akan tersinkron otomatis.', 'info');
-      reset({ ...vals, amount: 0, note: '', date: todayKey() });
+      reset({ ...vals, amount: 0, note: '', date: todayKey(), time: currentTimeKey() });
       onClose();
       return;
     }
@@ -555,7 +560,7 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
       queryClient.invalidateQueries({ queryKey: ['transactionsPage', familyId] });
       queryClient.invalidateQueries({ queryKey: ['wallets', familyId] });
       queryClient.invalidateQueries({ queryKey: ['reports', familyId] });
-      reset({ ...vals, amount: 0, note: '', date: todayKey() });
+      reset({ ...vals, amount: 0, note: '', date: todayKey(), time: currentTimeKey() });
       onClose();
     } catch (err) {
       if (!navigator.onLine) {
@@ -1005,12 +1010,12 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
                 )}
               />
               <Controller
-                name="note"
+                name="time"
                 control={control}
                 render={({ field }) => (
                   <Input
-                    label="Catatan"
-                    placeholder="Mis. seblak, kopi..."
+                    label="Jam"
+                    type="time"
                     value={field.value ?? ''}
                     onChange={field.onChange}
                     onBlur={field.onBlur}
@@ -1018,6 +1023,20 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
                 )}
               />
             </div>
+
+            <Controller
+              name="note"
+              control={control}
+              render={({ field }) => (
+                <Input
+                  label="Catatan"
+                  placeholder="Mis. seblak, kopi..."
+                  value={field.value ?? ''}
+                  onChange={field.onChange}
+                  onBlur={field.onBlur}
+                />
+              )}
+            />
 
             {manualCategoryPicked && txType !== 'transfer' && extractLearnKeywordClient(currentNote).length >= 2 && (
               <label className="flex items-center gap-2 rounded-xl bg-teal-soft/50 dark:bg-teal-deep/25 border border-teal-deep/15 px-3 py-2 text-[11px] font-semibold text-slate-800 dark:text-slate-100 cursor-pointer">

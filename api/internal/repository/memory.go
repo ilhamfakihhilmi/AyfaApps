@@ -733,6 +733,9 @@ func (s *MemoryStore) UpdateTransactionAtomic(_ context.Context, familyID string
 	updated.CreatedBy = oldTx.CreatedBy
 	updated.CreatedByName = oldTx.CreatedByName
 	updated.CreatedAt = oldTx.CreatedAt
+	if updated.Time == "" {
+		updated.Time = oldTx.Time
+	}
 	if updated.RawText == "" {
 		updated.RawText = oldTx.RawText
 	}

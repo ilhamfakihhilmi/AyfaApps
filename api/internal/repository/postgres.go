@@ -1135,6 +1135,9 @@ func (s *PostgresStore) UpdateTransactionAtomic(ctx context.Context, familyID st
 	res.CreatedBy = oldTx.CreatedBy
 	res.CreatedByName = oldTx.CreatedByName
 	res.CreatedAt = oldTx.CreatedAt
+	if res.Time == "" {
+		res.Time = oldTx.Time
+	}
 	if res.RawText == "" {
 		res.RawText = oldTx.RawText
 	}

@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../app/AppContext';
 import { api } from '../../lib/api';
-import { currentMonthKey, formatDate, formatRupiah } from '../../lib/format';
+import { currentMonthKey, formatDate, formatRupiah, formatTxTime } from '../../lib/format';
 import { Badge, Button, Card, EmptyState, ErrorState, PageSkeleton, SectionTitle } from '../../components/UI';
 import { BottomSheet } from '../../components/BottomSheet';
 import { Select } from '../../components/FormFields';
@@ -454,6 +454,7 @@ export function BerandaPage() {
               {dash.recentActivities.map((tx) => {
                 const isInc = tx.type === 'income';
                 const isTrf = tx.type === 'transfer';
+                const txTime = formatTxTime(tx);
                 return (
                   <div key={tx.id} className="p-3.5 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
@@ -472,8 +473,8 @@ export function BerandaPage() {
                         <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
                           {tx.category}
                         </p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {tx.createdByName} • {tx.note || tx.walletName}
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                          {tx.createdByName}{txTime ? ` • ${txTime}` : ''} • {tx.note || tx.walletName}
                         </p>
                       </div>
                     </div>

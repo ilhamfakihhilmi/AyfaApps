@@ -300,6 +300,29 @@ func (s *FinanceService) QueryTransactionsPage(ctx context.Context, familyID str
 	}, nil
 }
 
+func normalizeTxTime(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if t, err := time.Parse("15:04", s); err == nil {
+		return t.Format("15:04")
+	}
+	return ""
+}
+
+func (s *FinanceService) familyNow(ctx context.Context, familyID string) time.Time {
+	now := time.Now()
+	tz := "Asia/Jakarta"
+	if fam, err := s.store.GetFamily(ctx, familyID); err == nil && fam != nil && strings.TrimSpace(fam.Timezone) != "" {
+		tz = strings.TrimSpace(fam.Timezone)
+	}
+	if loc, err := time.LoadLocation(tz); err == nil {
+		return now.In(loc)
+	}
+	return now
+}
+
 func (s *FinanceService) UpdateTransaction(ctx context.Context, familyID, txID string, patch *domain.Transaction, learnCategory bool, learnKeyword string, actor *domain.Member) (*domain.Transaction, error) {
 	if patch.Amount <= 0 {
 		return nil, errors.New("nominal harus lebih besar dari 0")
@@ -335,8 +358,9 @@ func (s *FinanceService) UpdateTransaction(ctx context.Context, familyID, txID s
 		patch.Category = strings.TrimSpace(patch.Category)
 	}
 	if strings.TrimSpace(patch.Date) == "" {
-		patch.Date = time.Now().Format("2006-01-02")
+		patch.Date = s.familyNow(ctx, familyID).Format("2006-01-02")
 	}
+	patch.Time = normalizeTxTime(patch.Time)
 	patch.ID = txID
 	updated, err := s.store.UpdateTransactionAtomic(ctx, familyID, patch, actor)
 	if err != nil {
@@ -722,8 +746,13 @@ func (s *FinanceService) CreateTransaction(ctx context.Context, familyID string,
 			tx.Category = "Pengeluaran Lainnya"
 		}
 	}
+	famNow := s.familyNow(ctx, familyID)
 	if tx.Date == "" {
-		tx.Date = time.Now().Format("2006-01-02")
+		tx.Date = famNow.Format("2006-01-02")
+	}
+	tx.Time = normalizeTxTime(tx.Time)
+	if tx.Time == "" {
+		tx.Time = famNow.Format("15:04")
 	}
 	tx.ID = "tx-" + uuid.NewString()[:8]
 	tx.CreatedBy = actor.UID

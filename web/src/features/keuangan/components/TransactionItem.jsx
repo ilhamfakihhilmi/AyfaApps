@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import { motion, useMotionValue, useTransform } from 'framer-motion';
 import { ArrowLeftRight, Trash2, WifiOff } from 'lucide-react';
-import { formatRupiah } from '../../../lib/format';
+import { formatRupiah, formatTxTime } from '../../../lib/format';
 import { getCategoryVisual } from '../../../lib/txCategories';
 
 export function TransactionItem({
@@ -30,6 +30,7 @@ export function TransactionItem({
   const amountVal = tx.amountIdr || tx.amount || 0;
   const amountPrefix = isIncome ? '+' : isTransfer ? '' : '-';
   const typeAriaLabel = isIncome ? 'Pemasukan' : isTransfer ? 'Transfer' : 'Pengeluaran';
+  const txTime = formatTxTime(tx);
 
   return (
     <div className="relative overflow-hidden bg-white dark:bg-dark-card">
@@ -129,8 +130,8 @@ export function TransactionItem({
             {amountPrefix}
             {formatRupiah(amountVal)}
           </span>
-          <span className="text-[10px] font-semibold text-slate-400 dark:text-slate-500">
-            {typeAriaLabel}
+          <span className="text-[10px] font-semibold text-slate-400 dark:text-slate-500 tabular-nums whitespace-nowrap">
+            {txTime ? `${txTime} • ${typeAriaLabel}` : typeAriaLabel}
           </span>
         </div>
       </motion.div>
