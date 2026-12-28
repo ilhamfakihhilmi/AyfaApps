@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { motion, useMotionValue, useTransform } from 'framer-motion';
+import { animate, motion, useMotionValue, useTransform } from 'framer-motion';
 import { ArrowLeftRight, Trash2, WifiOff } from 'lucide-react';
 import { formatRupiah, formatTxTime } from '../../../lib/format';
 import { getCategoryVisual } from '../../../lib/txCategories';
@@ -57,6 +57,7 @@ export function TransactionItem({
           draggedRef.current = true;
         }}
         onDragEnd={(_, info) => {
+          animate(x, 0, { type: 'spring', stiffness: 420, damping: 32 });
           if (!isOffline && (info.offset.x < -64 || info.velocity.x < -420)) {
             onDelete?.(tx);
           }

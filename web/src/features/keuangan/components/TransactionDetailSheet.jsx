@@ -205,9 +205,9 @@ export function TransactionDetailSheet({ tx, wallets = [], onClose, onDelete }) 
               <Button
                 type="button"
                 variant="danger"
-                onClick={() => {
-                  onClose();
-                  onDelete?.(tx);
+                onClick={async () => {
+                  const deleted = await onDelete?.(tx);
+                  if (deleted) onClose();
                 }}
               >
                 <Trash2 className="w-4 h-4" /> Hapus

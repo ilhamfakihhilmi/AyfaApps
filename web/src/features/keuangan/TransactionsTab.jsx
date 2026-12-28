@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../app/AppContext';
 import { api } from '../../lib/api';
+import { formatRupiah } from '../../lib/format';
 import { getOfflineQueue } from '../../lib/offlineQueue';
 import { currentMonthInTz } from '../../lib/txCategories';
 import { Button, EmptyState, ErrorState, Skeleton } from '../../components/UI';
@@ -40,7 +41,7 @@ const BOOK_LABELS = {
 };
 
 export function TransactionsTab({ compactHeader = false }) {
-  const { familyId, family, toast, offlineCount, openQuickAdd } = useApp();
+  const { familyId, family, toast, confirm, offlineCount, openQuickAdd } = useApp();
   const queryClient = useQueryClient();
 
   const familyTz = family?.timezone || 'Asia/Jakarta';
@@ -216,19 +217,30 @@ export function TransactionsTab({ compactHeader = false }) {
   };
 
   const handleSoftDelete = async (tx) => {
-    if (!tx?.id || tx._offline) return;
+    if (!tx?.id || tx._offline) return false;
+    const label = (tx.note || '').trim() || tx.category || 'Transaksi';
+    const typeLabel = tx.type === 'income' ? 'Pemasukan' : tx.type === 'transfer' ? 'Transfer' : 'Pengeluaran';
+    const amountLabel = formatRupiah(tx.amountIdr || tx.amount || 0);
+    const ok = await confirm({
+      title: 'Hapus Transaksi?',
+      message: `${typeLabel} "${label}" sebesar ${amountLabel} akan dipindahkan ke tab Sampah. Saldo wallet akan disesuaikan otomatis dan transaksi masih bisa dipulihkan.`,
+      confirmLabel: 'Ya, Hapus',
+      cancelLabel: 'Batal',
+    });
+    if (!ok) return false;
     try {
       await api.del(`/families/${familyId}/transactions/${tx.id}`);
       invalidateFinance();
 
       clearTimeout(undoTimerRef.current);
-      const label = (tx.note || '').trim() || tx.category || 'Transaksi';
       setUndoSnack({ id: tx.id, label });
       undoTimerRef.current = setTimeout(() => {
         setUndoSnack(null);
       }, 6500);
+      return true;
     } catch (err) {
       toast(err.message, 'error');
+      return false;
     }
   };
 
