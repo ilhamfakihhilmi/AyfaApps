@@ -112,17 +112,25 @@ export function PraktisPage() {
   useEffect(() => {
     const prefill = params.get('prompt');
     if (!prefill) return;
+    if (autoPromptSentRef.current === prefill) return;
     const autoSend = params.get('auto') === '1';
     setActive('ai');
     setAiSubTab('chat');
-    const next = new URLSearchParams(params);
-    next.delete('prompt');
-    next.delete('auto');
-    setParams(next, { replace: true });
-    if (autoSend && familyId && autoPromptSentRef.current !== prefill) {
+    if (autoSend) {
+      if (!familyId) return;
       autoPromptSentRef.current = prefill;
+      setChatInput('');
+      const next = new URLSearchParams(params);
+      next.delete('prompt');
+      next.delete('auto');
+      setParams(next, { replace: true });
       submitChatText(prefill);
     } else {
+      autoPromptSentRef.current = prefill;
+      const next = new URLSearchParams(params);
+      next.delete('prompt');
+      next.delete('auto');
+      setParams(next, { replace: true });
       setChatInput(prefill);
     }
   }, [params, setParams, familyId, submitChatText]);
