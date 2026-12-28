@@ -188,7 +188,7 @@ export function PraktisPage() {
     await submitChatText(chatInput);
   };
 
-  const confirmDraft = async (draft, clearFn) => {
+  const confirmDraft = async (draft, clearFn, { redirectToTransactions = false } = {}) => {
     const amount = Math.trunc(Number(draft.amount) || 0);
     if (amount <= 0) {
       toast('Nominal transaksi harus lebih dari 0.', 'error');
@@ -220,8 +220,14 @@ export function PraktisPage() {
       clearFn(null);
       queryClient.invalidateQueries({ queryKey: ['dashboard', familyId] });
       queryClient.invalidateQueries({ queryKey: ['transactions', familyId] });
+      queryClient.invalidateQueries({ queryKey: ['transactionsPage', familyId] });
       queryClient.invalidateQueries({ queryKey: ['wallets', familyId] });
       queryClient.invalidateQueries({ queryKey: ['reports', familyId] });
+      if (redirectToTransactions) {
+        setScanFile(null);
+        setScanHint('');
+        navigate('/keuangan?tab=transaksi');
+      }
     } catch (err) {
       toast(err.message, 'error');
     }
@@ -841,7 +847,7 @@ export function PraktisPage() {
               <Input label="Catatan" value={scanDraft.note} onChange={(e) => setScanDraft({ ...scanDraft, note: e.target.value })} />
               <div className="grid grid-cols-2 gap-2">
                 <Button variant="ghost" onClick={() => setScanDraft(null)}>Batal</Button>
-                <Button onClick={() => confirmDraft(scanDraft, setScanDraft)}>
+                <Button onClick={() => confirmDraft(scanDraft, setScanDraft, { redirectToTransactions: true })}>
                   <Check className="w-4 h-4" /> Konfirmasi & Simpan
                 </Button>
               </div>
