@@ -105,7 +105,7 @@ export function FinancialAdviceCard({ month }) {
     const m = advice.metrics;
     const headline = advice.ai?.headline || `Skor kesehatan keuangan ${m.healthScore}/100 (${m.healthGrade})`;
     const prompt = `Berdasarkan laporan ${formatMonthLabel(month)} (${headline}, pemasukan ${formatRupiah(m.income)}, pengeluaran ${formatRupiah(m.expense)}, uang bebas ${formatRupiah(m.freeCash)}), pos mana yang paling realistis kami kurangi bulan depan?`;
-    navigate(`/praktis?tab=ai&prompt=${encodeURIComponent(prompt)}`);
+    navigate(`/praktis?tab=ai&auto=1&prompt=${encodeURIComponent(prompt)}`);
   };
 
   if (isLoading) {

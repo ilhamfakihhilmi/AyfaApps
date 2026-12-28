@@ -29,6 +29,20 @@ type VoiceLLMFunc func(ctx context.Context, in VoiceParseInput, famCtx VoiceFami
 
 type AdvisorLLMFunc func(ctx context.Context, metrics FinancialAdviceMetrics, rules []AdvisorInsightItem) (*AIAdvisorContent, error)
 
+type ChatHistoryItem struct {
+	Role string `json:"role"`
+	Text string `json:"text"`
+}
+
+type ChatLLMResult struct {
+	Intent      string            `json:"intent"` // "question" | "record_transaction"
+	Reply       string            `json:"reply"`
+	Transaction *DraftTransaction `json:"transaction,omitempty"`
+	Model       string            `json:"model,omitempty"`
+}
+
+type ChatLLMFunc func(ctx context.Context, message string, history []ChatHistoryItem, snapshot map[string]any) (*ChatLLMResult, error)
+
 type ToolsService struct {
 	store        repository.Store
 	finance      *FinanceService
@@ -38,6 +52,7 @@ type ToolsService struct {
 	receiptLLM   ReceiptLLMFunc
 	voiceLLM     VoiceLLMFunc
 	advisorLLM   AdvisorLLMFunc
+	chatLLM      ChatLLMFunc
 	advisorMu    sync.RWMutex
 	advisorCache map[string]cachedAIAdvice
 }
@@ -56,6 +71,10 @@ func (s *ToolsService) SetAdvisorLLM(fn AdvisorLLMFunc) {
 	s.advisorLLM = fn
 }
 
+func (s *ToolsService) SetChatLLM(fn ChatLLMFunc) {
+	s.chatLLM = fn
+}
+
 func (s *ToolsService) SetGeminiModel(model string) {
 	if m := strings.TrimSpace(model); m != "" {
 		s.geminiModel = m
@@ -71,6 +90,20 @@ func (s *ToolsService) GeminiModel() string {
 
 func (s *ToolsService) geminiModelsToTry() []string {
 	candidates := []string{s.GeminiModel(), "gemini-2.5-flash", "gemini-flash-latest"}
+	seen := make(map[string]bool, len(candidates))
+	out := make([]string, 0, len(candidates))
+	for _, m := range candidates {
+		m = strings.TrimSpace(m)
+		if m != "" && !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func (s *ToolsService) geminiProModelsToTry() []string {
+	candidates := []string{"gemini-2.5-pro", s.GeminiModel(), "gemini-2.5-flash", "gemini-flash-latest"}
 	seen := make(map[string]bool, len(candidates))
 	out := make([]string, 0, len(candidates))
 	for _, m := range candidates {
@@ -139,6 +172,7 @@ type AIChatResponse struct {
 	Reply                string            `json:"reply"`
 	DraftTransaction     *DraftTransaction `json:"draftTransaction,omitempty"`
 	RequiresConfirmation bool              `json:"requiresConfirmation"`
+	Model                string            `json:"model,omitempty"`
 }
 
 var (
@@ -408,140 +442,7 @@ func AutoCategorizeExpense(text string, rules map[string]string) (category, allo
 }
 
 func (s *ToolsService) AIChat(ctx context.Context, familyID, message string) (*AIChatResponse, error) {
-	msg := strings.TrimSpace(message)
-	lower := strings.ToLower(msg)
-	dash, err := s.finance.ComputeDashboard(ctx, familyID, time.Now().Format("2006-01"))
-	if err != nil {
-		return nil, err
-	}
-	wallets, _ := s.store.ListWallets(ctx, familyID, false)
-
-	// Informational queries
-	if strings.Contains(lower, "uang bebas") || strings.Contains(lower, "saldo") || strings.Contains(lower, "ringkasan") || strings.Contains(lower, "laporan") || strings.Contains(lower, "berapa") {
-		if parseIndonesianAmount(msg) == 0 {
-			reply := fmt.Sprintf(
-				"Ringkasan bulan %s:\n• Total saldo semua wallet: %s\n• Uang bebas aman dibelanjakan: %s\n• Pemasukan bulan ini: %s\n• Pengeluaran bulan ini: %s\n• Tagihan belum dibayar: %s",
-				dash.Month,
-				formatRupiahSimple(dash.TotalBalance),
-				formatRupiahSimple(dash.FreeCash),
-				formatRupiahSimple(dash.MonthlySummary.TotalIncome),
-				formatRupiahSimple(dash.MonthlySummary.TotalExpense),
-				formatRupiahSimple(dash.UnpaidBills),
-			)
-			return &AIChatResponse{Reply: reply, RequiresConfirmation: false}, nil
-		}
-	}
-
-	// Upgrade transaction drafting to Gemini 2.5 Pro when available
-	if s.voiceLLM != nil || s.geminiAPIKey != "" {
-		if vr, err := s.ParseVoice(ctx, familyID, VoiceParseInput{
-			Transcript: msg,
-			Context:    "transaction",
-		}); err == nil && vr != nil && vr.ExtractionSource == "gemini" && vr.Transaction != nil && vr.Transaction.Amount > 0 {
-			tx := vr.Transaction
-			modelNote := ""
-			if vr.ExtractionModel != "" {
-				modelNote = fmt.Sprintf(" (%s)", vr.ExtractionModel)
-			}
-			return &AIChatResponse{
-				Reply:                fmt.Sprintf("Saya menyiapkan draf %s sebesar %s (%s)%s. Periksa dulu lalu tekan Konfirmasi & Simpan ya — saya tidak pernah menyimpan otomatis.", tx.Type, formatRupiahSimple(tx.Amount), tx.Category, modelNote),
-				DraftTransaction:     tx,
-				RequiresConfirmation: true,
-			}, nil
-		}
-	}
-
-	// Attempt to draft a transaction (always RequiresConfirmation = true)
-	amount := parseIndonesianAmount(msg)
-	if amount > 0 && len(wallets) > 0 {
-		txType := "expense"
-		category := "Belanja Bulanan"
-		alloc := "needs"
-		if strings.Contains(lower, "transfer") || strings.Contains(lower, "pindah") || strings.Contains(lower, "sisih") || strings.Contains(lower, "top up") || strings.Contains(lower, "topup") {
-			txType = "transfer"
-			category = "Transfer"
-			alloc = "savings"
-		} else if strings.Contains(lower, "gaji") || strings.Contains(lower, "bonus") || strings.Contains(lower, "pemasukan") || strings.Contains(lower, "uang masuk") || strings.Contains(lower, "dana masuk") || strings.Contains(lower, "jual") || strings.Contains(lower, "omzet") || strings.Contains(lower, "terima") || strings.Contains(lower, "masuk") {
-			txType = "income"
-			if strings.Contains(lower, "gaji") {
-				category = "Gaji"
-			} else if strings.Contains(lower, "bonus") {
-				category = "Bonus"
-			} else if strings.Contains(lower, "jual") || strings.Contains(lower, "omzet") {
-				category = "Penjualan"
-			} else if strings.Contains(lower, "dividen") || strings.Contains(lower, "bunga") || strings.Contains(lower, "investasi") {
-				category = "Hasil Investasi"
-			} else {
-				category = "Pemasukan Lainnya"
-			}
-		} else {
-			var rules map[string]string
-			if fam, err := s.store.GetFamily(ctx, familyID); err == nil && fam != nil {
-				rules = fam.CategoryRules
-			}
-			category, alloc = AutoCategorizeExpense(msg, rules)
-		}
-
-		srcW, dstW := detectWallets(msg, wallets)
-		chosen := wallets[0]
-		if srcW != nil {
-			chosen = *srcW
-		}
-		toWallet := ""
-		toWalletName := ""
-		if txType == "transfer" && len(wallets) > 1 {
-			if dstW != nil && dstW.ID != chosen.ID {
-				toWallet = dstW.ID
-				toWalletName = dstW.Name
-			} else {
-				for _, w := range wallets {
-					if w.ID != chosen.ID {
-						toWallet = w.ID
-						toWalletName = w.Name
-						break
-					}
-				}
-			}
-		}
-		book := "keluarga"
-		if strings.Contains(lower, "usaha") || strings.Contains(lower, "bahan") || strings.Contains(lower, "kue") || strings.Contains(lower, "jualan") || strings.Contains(lower, "omzet") {
-			book = "usaha"
-		}
-
-		draft := &DraftTransaction{
-			Type:                 txType,
-			Book:                 book,
-			WalletID:             chosen.ID,
-			WalletName:           chosen.Name,
-			ToWalletID:           toWallet,
-			ToWalletName:         toWalletName,
-			Category:             category,
-			AllocationGroup:      alloc,
-			Amount:               amount,
-			Note:                 msg,
-			Date:                 parseRelativeDate(msg, time.Now()),
-			RequiresConfirmation: true,
-		}
-		return &AIChatResponse{
-			Reply:                fmt.Sprintf("Saya menyiapkan draf %s sebesar %s (%s). Periksa dulu lalu tekan Konfirmasi & Simpan ya — saya tidak pernah menyimpan otomatis.", txType, formatRupiahSimple(amount), category),
-			DraftTransaction:     draft,
-			RequiresConfirmation: true,
-		}, nil
-	}
-
-	if s.geminiAPIKey != "" {
-		if reply, err := s.askGeminiFinancialQA(ctx, familyID, msg); err == nil && strings.TrimSpace(reply) != "" {
-			return &AIChatResponse{
-				Reply:                reply,
-				RequiresConfirmation: false,
-			}, nil
-		}
-	}
-
-	return &AIChatResponse{
-		Reply:                "Coba tulis seperti: \"beli kopi 45rb gopay\", \"gaji 10jt bca\", \"transfer 500rb bca ke tabungan\", tanya \"berapa uang bebas bulan ini?\", atau pakai tab \"Tempel Rekap WA\" untuk rekap panjang.",
-		RequiresConfirmation: false,
-	}, nil
+	return s.AIChatWithHistory(ctx, familyID, message, nil)
 }
 
 var (

@@ -1555,13 +1555,14 @@ func (h *APIHandler) SettleSplit(c *gin.Context) {
 
 func (h *APIHandler) AIChat(c *gin.Context) {
 	var req struct {
-		Message string `json:"message"`
+		Message string                    `json:"message"`
+		History []service.ChatHistoryItem `json:"history"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Message) == "" {
 		Fail(c, http.StatusBadRequest, "INVALID_INPUT", "Pesan tidak boleh kosong")
 		return
 	}
-	res, err := h.tools.AIChat(c.Request.Context(), c.Param("familyId"), req.Message)
+	res, err := h.tools.AIChatWithHistory(c.Request.Context(), c.Param("familyId"), req.Message, req.History)
 	if err != nil {
 		Fail(c, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
 		return

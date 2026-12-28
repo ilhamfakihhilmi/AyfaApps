@@ -757,8 +757,8 @@ Data metrik terhitung:
 		usedModel string
 		lastErr   error
 	)
-	for _, model := range s.geminiModelsToTry() {
-		gCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	for _, model := range s.geminiProModelsToTry() {
+		gCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		endpoint := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent", model)
 		httpReq, reqErr := http.NewRequestWithContext(gCtx, http.MethodPost, endpoint, bytes.NewReader(rawReq))
 		if reqErr != nil {

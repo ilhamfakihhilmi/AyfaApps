@@ -78,6 +78,7 @@ export function PraktisPage() {
   const [waPrefill, setWaPrefill] = useState('');
   const [chatListening, setChatListening] = useState(false);
   const chatSpeechRef = useRef(null);
+  const autoPromptSentRef = useRef('');
 
   const looksLikeWARecap = (() => {
     const lines = chatInput.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -85,19 +86,46 @@ export function PraktisPage() {
     return lines.length >= 2 && numLines >= 2;
   })();
 
+  const submitChatText = useCallback(
+    async (rawText) => {
+      const text = String(rawText || '').trim();
+      if (!text || !familyId) return;
+      const history = messages.slice(-6).map((m) => ({ role: m.role, text: m.text }));
+      setMessages((m) => [...m, { role: 'user', text }]);
+      setChatInput('');
+      setChatBusy(true);
+      try {
+        const res = await api.post(`/families/${familyId}/ai/chat`, { message: text, history });
+        setMessages((m) => [...m, { role: 'assistant', text: res.reply, model: res.model || '' }]);
+        if (res.draftTransaction) setAiDraft(res.draftTransaction);
+      } catch (err) {
+        toast(err.message, 'error');
+      } finally {
+        setChatBusy(false);
+      }
+    },
+    [familyId, messages, toast]
+  );
+
   useEffect(() => () => chatSpeechRef.current?.abort(), []);
 
   useEffect(() => {
     const prefill = params.get('prompt');
-    if (prefill) {
-      setActive('ai');
-      setAiSubTab('chat');
+    if (!prefill) return;
+    const autoSend = params.get('auto') === '1';
+    setActive('ai');
+    setAiSubTab('chat');
+    const next = new URLSearchParams(params);
+    next.delete('prompt');
+    next.delete('auto');
+    setParams(next, { replace: true });
+    if (autoSend && familyId && autoPromptSentRef.current !== prefill) {
+      autoPromptSentRef.current = prefill;
+      submitChatText(prefill);
+    } else {
       setChatInput(prefill);
-      const next = new URLSearchParams(params);
-      next.delete('prompt');
-      setParams(next, { replace: true });
     }
-  }, [params, setParams]);
+  }, [params, setParams, familyId, submitChatText]);
 
   const toggleChatVoice = () => {
     if (chatListening) {
@@ -130,20 +158,7 @@ export function PraktisPage() {
 
   const sendChat = async (e) => {
     e.preventDefault();
-    const text = chatInput.trim();
-    if (!text) return;
-    setMessages((m) => [...m, { role: 'user', text }]);
-    setChatInput('');
-    setChatBusy(true);
-    try {
-      const res = await api.post(`/families/${familyId}/ai/chat`, { message: text });
-      setMessages((m) => [...m, { role: 'assistant', text: res.reply }]);
-      if (res.draftTransaction) setAiDraft(res.draftTransaction);
-    } catch (err) {
-      toast(err.message, 'error');
-    } finally {
-      setChatBusy(false);
-    }
+    await submitChatText(chatInput);
   };
 
   const confirmDraft = async (draft, clearFn) => {
@@ -476,7 +491,16 @@ export function PraktisPage() {
                           : 'bg-cream dark:bg-dark-bg text-slate-800 dark:text-slate-100 border border-slate-200/60 dark:border-dark-border'
                       }`}
                     >
-                      {m.text}
+                      <p>{m.text}</p>
+                      {m.role === 'assistant' && m.model && (
+                        <p className="text-[9px] font-bold text-teal-deep/70 dark:text-teal-300/70 mt-1.5">
+                          {m.model.includes('pro')
+                            ? '✨ Gemini 2.5 Pro'
+                            : m.model.includes('gemini')
+                              ? `✨ ${m.model}`
+                              : 'Analisis Aturan'}
+                        </p>
+                      )}
                     </div>
                   </div>
                 ))}
