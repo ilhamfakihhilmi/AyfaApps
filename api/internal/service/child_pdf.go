@@ -12,16 +12,18 @@ import (
 )
 
 type pdfLine struct {
-	text  string
-	bold  bool
-	size  int
-	space float64
+	text    string
+	bold    bool
+	size    int
+	space   float64
+	divider bool
 }
 
 type simplePDFBuilder struct {
-	pages   [][]pdfLine
-	current []pdfLine
-	y       float64
+	pages        [][]pdfLine
+	current      []pdfLine
+	y            float64
+	footerPrefix string
 }
 
 const (
@@ -34,6 +36,10 @@ const (
 
 func newSimplePDFBuilder() *simplePDFBuilder {
 	return &simplePDFBuilder{y: pdfTopY}
+}
+
+func newSimplePDFBuilderWithFooter(footerPrefix string) *simplePDFBuilder {
+	return &simplePDFBuilder{y: pdfTopY, footerPrefix: strings.TrimSpace(footerPrefix)}
 }
 
 func sanitizePDFText(s string) string {
@@ -148,6 +154,14 @@ func (p *simplePDFBuilder) addSection(title string) {
 	p.addLine(strings.ToUpper(title), true, 10, 3)
 }
 
+func (p *simplePDFBuilder) addDivider() {
+	if p.y-10 < pdfBotY {
+		p.newPage()
+	}
+	p.current = append(p.current, pdfLine{divider: true, size: 6, space: 4})
+	p.y -= 10
+}
+
 func (p *simplePDFBuilder) bytes() []byte {
 	if len(p.current) > 0 {
 		p.pages = append(p.pages, p.current)
@@ -177,6 +191,12 @@ func (p *simplePDFBuilder) bytes() []byte {
 		var stream bytes.Buffer
 		y := pdfTopY
 		for _, ln := range pg {
+			if ln.divider {
+				fmt.Fprintf(&stream, "q 0.80 0.84 0.86 RG 0.6 w %.1f %.1f m %.1f %.1f l S Q\n",
+					pdfMarginX, y-4, pdfPageW-pdfMarginX, y-4)
+				y -= 10
+				continue
+			}
 			fontRef := "/F1"
 			if ln.bold {
 				fontRef = "/F2"
@@ -189,7 +209,11 @@ func (p *simplePDFBuilder) bytes() []byte {
 			y -= lineH + ln.space
 		}
 		// Footer page number
-		footer := fmt.Sprintf("AyFa - Ringkasan Si Kecil untuk Konsultasi Dokter | Halaman %d/%d", i+1, pageCount)
+		prefix := p.footerPrefix
+		if prefix == "" {
+			prefix = "AyFa - Ringkasan Si Kecil untuk Konsultasi Dokter"
+		}
+		footer := fmt.Sprintf("%s | Halaman %d/%d", prefix, i+1, pageCount)
 		fmt.Fprintf(&stream, "BT /F1 8 Tf 1 0 0 1 %.1f 26.0 Tm (%s) Tj ET\n", pdfMarginX, escapePDFString(footer))
 
 		streamBytes := stream.Bytes()

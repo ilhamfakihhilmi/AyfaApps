@@ -8,6 +8,8 @@ import {
   Copy,
   Download,
   FileSpreadsheet,
+  FileText,
+  Loader2,
   LogOut,
   Mic,
   MicOff,
@@ -25,7 +27,7 @@ import {
 import { useApp } from '../../app/AppContext';
 import { api } from '../../lib/api';
 import { requestPushNotificationPermission } from '../../lib/firebase';
-import { formatDate, formatRupiah, todayKey } from '../../lib/format';
+import { currentMonthKey, formatDate, formatMonthLabel, formatRupiah, todayKey } from '../../lib/format';
 import { consumeSharedReceipt, extractTextWithOCR } from '../../lib/shareTarget';
 import { createSpeechSession } from '../../lib/voiceTx';
 import {
@@ -353,6 +355,24 @@ export function PraktisPage() {
   // --- Import / Export / Sheets ---
   const [importRes, setImportRes] = useState(null);
   const [sheetsPreview, setSheetsPreview] = useState(null);
+  const [pdfMonth, setPdfMonth] = useState(() => currentMonthKey());
+  const [exportingPdf, setExportingPdf] = useState(false);
+
+  const handleExportMonthlyPdf = async () => {
+    if (!familyId || exportingPdf || !pdfMonth) return;
+    setExportingPdf(true);
+    try {
+      await api.download(
+        `/families/${familyId}/reports/export.pdf?month=${pdfMonth}`,
+        `laporan-keuangan-${pdfMonth}.pdf`
+      );
+      toast(`PDF Laporan ${formatMonthLabel(pdfMonth)} diunduh`, 'success');
+    } catch (err) {
+      toast(err?.message || 'Gagal mengekspor PDF laporan', 'error');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
 
   const handleImport = async (e) => {
     const file = e.target.files?.[0];
@@ -828,6 +848,29 @@ export function PraktisPage() {
             <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
               <Download className="w-4 h-4 text-teal-deep dark:text-teal-300" /> Ekspor Laporan Keuangan
             </h3>
+            <div className="p-3 rounded-xl bg-cream/70 dark:bg-dark-bg border border-slate-200/70 dark:border-dark-border space-y-2.5">
+              <div>
+                <p className="text-xs font-bold text-slate-900 dark:text-slate-100">Laporan Bulanan PDF (Review Berdua)</p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Arus kas, skor kesehatan, perbandingan buku, kategori, goal & catatan evaluasi berdua.
+                </p>
+              </div>
+              <input
+                type="month"
+                value={pdfMonth}
+                onChange={(e) => setPdfMonth(e.target.value)}
+                aria-label="Pilih bulan laporan PDF"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-dark-card border border-slate-200 dark:border-dark-border text-xs font-semibold text-slate-900 dark:text-slate-100"
+              />
+              <Button
+                onClick={handleExportMonthlyPdf}
+                disabled={exportingPdf || !pdfMonth}
+                className="w-full min-h-[44px]"
+              >
+                {exportingPdf ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />}
+                {exportingPdf ? 'Membuat PDF...' : 'Unduh PDF Laporan Bulanan'}
+              </Button>
+            </div>
             <div className="grid grid-cols-2 gap-2.5">
               <Button onClick={() => api.download(`/families/${familyId}/tools/export.xlsx`, 'ayfa-keuangan.xlsx')}>
                 <FileSpreadsheet className="w-4 h-4" /> Excel (.xlsx)

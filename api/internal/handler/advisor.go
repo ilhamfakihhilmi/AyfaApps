@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -37,4 +38,24 @@ func (h *APIHandler) GenerateFinancialAdvice(c *gin.Context) {
 		return
 	}
 	OK(c, res)
+}
+
+func (h *APIHandler) ExportMonthlyReportPDF(c *gin.Context) {
+	famID := c.Param("familyId")
+	month := c.Query("month")
+	if month == "" {
+		month = time.Now().Format("2006-01")
+	}
+	data, filename, err := h.tools.BuildMonthlyReportPDF(c.Request.Context(), famID, month)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if strings.Contains(err.Error(), "format bulan tidak valid") {
+			status = http.StatusBadRequest
+		}
+		Fail(c, status, "EXPORT_PDF_FAILED", err.Error())
+		return
+	}
+	c.Header("Content-Disposition", `attachment; filename="`+filename+`"`)
+	c.Header("Cache-Control", "no-store")
+	c.Data(http.StatusOK, "application/pdf", data)
 }
