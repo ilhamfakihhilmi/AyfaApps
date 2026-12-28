@@ -243,13 +243,20 @@ export function Badge({ children, tone = 'teal' }) {
   );
 }
 
-export function AyFaLogo({ size = 32 }) {
+export function AyFaLogo({ size = 32, className = '' }) {
+  const radius = Math.round(size * 0.28);
   return (
-    <svg width={size} height={size} viewBox="0 0 128 128" fill="none" aria-label="Logo AyFa">
-      <rect width="128" height="128" rx="32" fill="#0F4C5C" />
-      <circle cx="88" cy="36" r="14" fill="#E07A5F" fillOpacity="0.92" />
-      <path d="M30 68L64 38L98 68V94C98 98.4183 94.4183 102 90 102H38C33.5817 102 30 98.4183 30 94V68Z" fill="#FBF8F3" />
-      <path d="M64 88C64 88 47 77.6 47 67.2C47 62.1 50.9 58 55.8 58C59.1 58 62.1 59.9 64 62.8C65.9 59.9 68.9 58 72.2 58C77.1 58 81 62.1 81 67.2C81 77.6 64 88 64 88Z" fill="#E07A5F" />
-    </svg>
+    <div
+      style={{ width: size, height: size, borderRadius: radius }}
+      className={`bg-[#FBF8F3] border border-teal-deep/10 dark:border-white/20 shadow-soft flex items-center justify-center p-[11%] overflow-hidden shrink-0 ${className}`}
+      aria-label="Logo AyFa"
+    >
+      <img
+        src="/logo.png"
+        alt="Logo AyFa"
+        draggable={false}
+        className="w-full h-full object-contain select-none pointer-events-none"
+      />
+    </div>
   );
 }

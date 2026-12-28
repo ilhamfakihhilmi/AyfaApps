@@ -37,7 +37,7 @@ function ProtectedRoutes() {
   const [minSplashDone, setMinSplashDone] = useState(false);
 
   useEffect(() => {
-    const timer = setTimeout(() => setMinSplashDone(true), 1450);
+    const timer = setTimeout(() => setMinSplashDone(true), 1650);
     return () => clearTimeout(timer);
   }, []);
 

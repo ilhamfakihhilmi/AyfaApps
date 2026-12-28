@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CalendarDays, Heart, Wallet, Wrench } from 'lucide-react';
+import { APP_VERSION } from '../lib/appVersion';
 
 const STATUS_MESSAGES = [
   'Menyiapkan ruang keluarga hangat...',
@@ -15,8 +16,18 @@ const FEATURE_PILLS = [
   { icon: Heart, tone: 'bg-coral-soft text-coral dark:bg-coral/25 dark:text-coral' },
 ];
 
+const SPARKLES = [
+  { x: '16%', y: '22%', size: 6, delay: 0.1, dur: 3.4, color: 'bg-coral/60' },
+  { x: '84%', y: '18%', size: 5, delay: 0.7, dur: 3.9, color: 'bg-teal-deep/45 dark:bg-teal-300/50' },
+  { x: '12%', y: '68%', size: 5, delay: 0.4, dur: 3.2, color: 'bg-teal-mid/45 dark:bg-teal-300/45' },
+  { x: '88%', y: '64%', size: 7, delay: 1.0, dur: 4.1, color: 'bg-coral/50' },
+  { x: '28%', y: '80%', size: 4, delay: 0.25, dur: 3.6, color: 'bg-sage/60' },
+  { x: '74%', y: '82%', size: 5, delay: 0.85, dur: 3.5, color: 'bg-teal-deep/40 dark:bg-teal-200/45' },
+];
+
 export function SplashLoader({ visible = true }) {
   const [msgIdx, setMsgIdx] = useState(0);
+  const [burstKey, setBurstKey] = useState(0);
 
   useEffect(() => {
     if (!visible) return undefined;
@@ -26,129 +37,160 @@ export function SplashLoader({ visible = true }) {
     return () => clearInterval(id);
   }, [visible]);
 
+  const handleLogoTap = () => {
+    setMsgIdx((prev) => (prev + 1) % STATUS_MESSAGES.length);
+    setBurstKey((prev) => prev + 1);
+  };
+
   return (
     <AnimatePresence>
       {visible && (
         <motion.div
           key="ayfa-splash"
           initial={{ opacity: 1 }}
-          exit={{ opacity: 0, scale: 1.03 }}
-          transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
-          className="fixed inset-0 z-[120] flex flex-col items-center justify-center overflow-hidden bg-cream dark:bg-dark-bg px-6 select-none"
+          exit={{ opacity: 0, scale: 1.04 }}
+          transition={{ duration: 0.44, ease: [0.22, 1, 0.36, 1] }}
+          className="fixed inset-0 z-[120] flex flex-col justify-between items-center overflow-hidden bg-cream dark:bg-dark-bg px-6 select-none"
           aria-live="polite"
           aria-label="Memuat AyFa"
         >
-          {/* Ambient drifting blobs */}
+          {/* Ambient drifting aurora orbs */}
           <motion.div
-            animate={{ x: [0, 26, -12, 0], y: [0, -22, 14, 0], scale: [1, 1.12, 0.96, 1] }}
-            transition={{ duration: 9, repeat: Infinity, ease: 'easeInOut' }}
-            className="absolute -top-24 -left-20 w-72 h-72 rounded-full bg-teal-deep/15 dark:bg-teal-mid/20 blur-3xl pointer-events-none"
+            animate={{ x: [0, 30, -14, 0], y: [0, -24, 16, 0], scale: [1, 1.16, 0.94, 1] }}
+            transition={{ duration: 8.5, repeat: Infinity, ease: 'easeInOut' }}
+            className="absolute -top-24 -left-20 w-72 h-72 rounded-full bg-teal-deep/18 dark:bg-teal-mid/25 blur-3xl pointer-events-none"
           />
           <motion.div
-            animate={{ x: [0, -28, 16, 0], y: [0, 20, -18, 0], scale: [1, 1.15, 0.95, 1] }}
-            transition={{ duration: 10, repeat: Infinity, ease: 'easeInOut' }}
-            className="absolute -bottom-24 -right-20 w-80 h-80 rounded-full bg-coral/20 dark:bg-coral/15 blur-3xl pointer-events-none"
+            animate={{ x: [0, -30, 18, 0], y: [0, 22, -20, 0], scale: [1, 1.18, 0.94, 1] }}
+            transition={{ duration: 9.8, repeat: Infinity, ease: 'easeInOut' }}
+            className="absolute -bottom-24 -right-20 w-80 h-80 rounded-full bg-coral/22 dark:bg-coral/18 blur-3xl pointer-events-none"
           />
           <motion.div
-            animate={{ x: [0, 18, -20, 0], y: [0, 16, -12, 0], scale: [0.95, 1.08, 0.98, 0.95] }}
+            animate={{ x: [0, 20, -22, 0], y: [0, 16, -14, 0], scale: [0.95, 1.12, 0.96, 0.95] }}
             transition={{ duration: 11, repeat: Infinity, ease: 'easeInOut' }}
-            className="absolute top-1/3 right-1/4 w-48 h-48 rounded-full bg-sage/15 dark:bg-sage/10 blur-3xl pointer-events-none"
+            className="absolute top-1/3 right-1/4 w-52 h-52 rounded-full bg-sage/18 dark:bg-sage/12 blur-3xl pointer-events-none"
           />
 
-          <div className="relative flex flex-col items-center">
-            {/* Expanding ripple rings + choreographed logo */}
-            <div className="relative flex items-center justify-center mb-5">
-              <motion.span
-                initial={{ scale: 0.78, opacity: 0.55 }}
-                animate={{ scale: [0.85, 1.52], opacity: [0.5, 0] }}
-                transition={{ duration: 2.2, repeat: Infinity, ease: 'easeOut' }}
-                className="absolute w-24 h-24 rounded-[2rem] border-2 border-teal-deep/30 dark:border-teal-300/30 pointer-events-none"
-              />
-              <motion.span
-                initial={{ scale: 0.78, opacity: 0.45 }}
-                animate={{ scale: [0.85, 1.65], opacity: [0.42, 0] }}
-                transition={{ duration: 2.2, repeat: Infinity, ease: 'easeOut', delay: 0.65 }}
-                className="absolute w-24 h-24 rounded-[2rem] border-2 border-coral/35 dark:border-coral/30 pointer-events-none"
-              />
+          {/* Centered radial spotlight halo */}
+          <motion.div
+            animate={{ scale: [0.92, 1.08, 0.92], opacity: [0.5, 0.85, 0.5] }}
+            transition={{ duration: 3.4, repeat: Infinity, ease: 'easeInOut' }}
+            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[22rem] h-[22rem] rounded-full bg-[radial-gradient(circle,rgba(15,76,92,0.14)_0%,rgba(224,122,95,0.08)_45%,transparent_72%)] dark:bg-[radial-gradient(circle,rgba(56,189,248,0.12)_0%,rgba(224,122,95,0.08)_48%,transparent_74%)] pointer-events-none"
+          />
 
+          {/* Subtle floating sparkle particles */}
+          {SPARKLES.map((s, idx) => (
+            <motion.span
+              key={idx}
+              style={{ left: s.x, top: s.y, width: s.size, height: s.size }}
+              animate={{ y: [0, -14, 0], opacity: [0.25, 0.9, 0.25], scale: [0.85, 1.25, 0.85] }}
+              transition={{ duration: s.dur, repeat: Infinity, ease: 'easeInOut', delay: s.delay }}
+              className={`absolute rounded-full pointer-events-none ${s.color}`}
+            />
+          ))}
+
+          {/* Top safe spacer */}
+          <div className="h-10 shrink-0" aria-hidden="true" />
+
+          {/* Center hero stage */}
+          <div className="flex-1 flex flex-col items-center justify-center w-full max-w-xs relative z-10">
+            {/* Orbital rings + sonar ripples + logo squircle */}
+            <div className="relative flex items-center justify-center w-48 h-48 mb-3">
+              {/* Outer clockwise dashed orbital ring with coral glowing bead */}
               <motion.div
-                initial={{ scale: 0.75, opacity: 0, rotate: -6 }}
-                animate={{ scale: 1, opacity: 1, rotate: 0 }}
-                whileTap={{ scale: 0.9, rotate: 4 }}
-                onClick={() => setMsgIdx((prev) => (prev + 1) % STATUS_MESSAGES.length)}
-                transition={{ type: 'spring', stiffness: 260, damping: 20 }}
-                className="relative rounded-[1.85rem] shadow-2xl shadow-teal-deep/25 dark:shadow-black/50 cursor-pointer"
+                initial={{ scale: 0.72, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1, rotate: 360 }}
+                transition={{
+                  scale: { duration: 0.7, ease: [0.22, 1, 0.36, 1] },
+                  opacity: { duration: 0.55 },
+                  rotate: { duration: 14, repeat: Infinity, ease: 'linear' },
+                }}
+                className="absolute w-44 h-44 rounded-full border border-dashed border-teal-deep/25 dark:border-teal-300/25 pointer-events-none"
               >
-                <svg width="92" height="92" viewBox="0 0 128 128" fill="none" aria-label="Logo AyFa">
-                  {/* Teal base */}
-                  <rect width="128" height="128" rx="32" fill="#0F4C5C" />
+                <span className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-coral shadow-[0_0_12px_rgba(224,122,95,0.85)]" />
+              </motion.div>
 
-                  {/* Subtle warm diagonal sheen */}
-                  <motion.rect
-                    x="-40"
-                    y="0"
-                    width="34"
-                    height="128"
-                    rx="12"
-                    fill="#FFFFFF"
-                    fillOpacity="0.09"
-                    transform="skewX(-20)"
-                    animate={{ x: [-40, 170] }}
-                    transition={{ duration: 2.4, repeat: Infinity, repeatDelay: 0.8, ease: 'easeInOut' }}
+              {/* Inner counter-clockwise orbital ring with teal glowing bead */}
+              <motion.div
+                initial={{ scale: 0.68, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1, rotate: -360 }}
+                transition={{
+                  scale: { duration: 0.65, ease: [0.22, 1, 0.36, 1], delay: 0.08 },
+                  opacity: { duration: 0.5, delay: 0.08 },
+                  rotate: { duration: 10, repeat: Infinity, ease: 'linear' },
+                }}
+                className="absolute w-36 h-36 rounded-full border border-coral/25 dark:border-coral/30 pointer-events-none"
+              >
+                <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-teal-deep dark:bg-teal-300 shadow-[0_0_10px_rgba(15,76,92,0.55)] dark:shadow-[0_0_10px_rgba(94,234,212,0.7)]" />
+              </motion.div>
+
+              {/* Dual expanding sonar pulse rings */}
+              <motion.span
+                initial={{ scale: 0.85, opacity: 0.5 }}
+                animate={{ scale: [0.88, 1.48], opacity: [0.45, 0] }}
+                transition={{ duration: 2.3, repeat: Infinity, ease: 'easeOut' }}
+                className="absolute w-36 h-24 rounded-[1.9rem] border-2 border-teal-deep/25 dark:border-teal-300/25 pointer-events-none"
+              />
+              <motion.span
+                initial={{ scale: 0.85, opacity: 0.42 }}
+                animate={{ scale: [0.88, 1.54], opacity: [0.4, 0] }}
+                transition={{ duration: 2.3, repeat: Infinity, ease: 'easeOut', delay: 0.78 }}
+                className="absolute w-36 h-24 rounded-[1.9rem] border-2 border-coral/30 dark:border-coral/30 pointer-events-none"
+              />
+
+              {/* Interactive tap burst ripple */}
+              <AnimatePresence>
+                {burstKey > 0 && (
+                  <motion.span
+                    key={`burst-${burstKey}`}
+                    initial={{ scale: 0.9, opacity: 0.7 }}
+                    animate={{ scale: 1.75, opacity: 0 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.55, ease: 'easeOut' }}
+                    className="absolute w-36 h-24 rounded-[2rem] border-2 border-coral pointer-events-none"
+                  />
+                )}
+              </AnimatePresence>
+
+              {/* Breathing float wrapper around interactive logo card */}
+              <motion.div
+                animate={{ y: [0, -5, 0] }}
+                transition={{ duration: 3.2, repeat: Infinity, ease: 'easeInOut', delay: 0.5 }}
+              >
+                <motion.button
+                  type="button"
+                  onClick={handleLogoTap}
+                  aria-label="Logo AyFa"
+                  initial={{ scale: 0.62, opacity: 0, y: 18, rotate: -6 }}
+                  animate={{ scale: 1, opacity: 1, y: 0, rotate: 0 }}
+                  whileTap={{ scale: 0.9, rotate: 3 }}
+                  transition={{ type: 'spring', stiffness: 250, damping: 18 }}
+                  className="relative w-36 h-24 rounded-[1.85rem] bg-[#FBF8F3] border border-teal-deep/15 dark:border-white/25 shadow-[0_20px_50px_-12px_rgba(15,76,92,0.32)] dark:shadow-[0_24px_60px_-12px_rgba(0,0,0,0.65)] flex items-center justify-center p-4 overflow-hidden cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-coral/60"
+                >
+                  {/* Diagonal glass shimmer sweep */}
+                  <motion.span
+                    initial={{ x: '-140%' }}
+                    animate={{ x: ['-140%', '220%'] }}
+                    transition={{ duration: 1.25, repeat: Infinity, repeatDelay: 1.4, ease: [0.4, 0, 0.2, 1] }}
+                    aria-hidden="true"
+                    className="absolute inset-y-0 -left-1/2 w-1/2 -skew-x-[22deg] bg-gradient-to-r from-transparent via-white/75 to-transparent pointer-events-none"
                   />
 
-                  {/* Rising Coral Sun */}
-                  <motion.circle
-                    cx="88"
-                    cy="36"
-                    r="14"
-                    fill="#E07A5F"
-                    initial={{ y: 18, opacity: 0, scale: 0.6 }}
-                    animate={{ y: 0, opacity: 0.95, scale: [0.95, 1.05, 0.95] }}
-                    transition={{
-                      y: { duration: 0.65, ease: [0.22, 1, 0.36, 1], delay: 0.15 },
-                      opacity: { duration: 0.45, delay: 0.15 },
-                      scale: { duration: 2.6, repeat: Infinity, ease: 'easeInOut', delay: 0.8 },
-                    }}
-                    style={{ transformOrigin: '88px 36px' }}
+                  <img
+                    src="/logo.png"
+                    alt="Logo AyFa"
+                    draggable={false}
+                    className="w-full h-full object-contain relative z-10 drop-shadow-[0_4px_10px_rgba(15,76,92,0.14)] pointer-events-none"
                   />
-
-                  {/* House stroke draw + warm cream fill */}
-                  <motion.path
-                    d="M30 68L64 38L98 68V94C98 98.4183 94.4183 102 90 102H38C33.5817 102 30 98.4183 30 94V68Z"
-                    stroke="#FBF8F3"
-                    strokeWidth="4"
-                    strokeLinejoin="round"
-                    fill="#FBF8F3"
-                    initial={{ pathLength: 0, fillOpacity: 0 }}
-                    animate={{ pathLength: 1, fillOpacity: 1 }}
-                    transition={{
-                      pathLength: { duration: 0.68, ease: 'easeInOut', delay: 0.18 },
-                      fillOpacity: { duration: 0.38, ease: 'easeOut', delay: 0.62 },
-                    }}
-                  />
-
-                  {/* Coral Heart gentle heartbeat */}
-                  <motion.path
-                    d="M64 88C64 88 47 77.6 47 67.2C47 62.1 50.9 58 55.8 58C59.1 58 62.1 59.9 64 62.8C65.9 59.9 68.9 58 72.2 58C77.1 58 81 62.1 81 67.2C81 77.6 64 88 64 88Z"
-                    fill="#E07A5F"
-                    initial={{ scale: 0, opacity: 0 }}
-                    animate={{ scale: [1, 1.14, 1, 1.08, 1], opacity: 1 }}
-                    transition={{
-                      opacity: { duration: 0.28, delay: 0.72 },
-                      scale: { duration: 1.5, repeat: Infinity, repeatDelay: 0.35, ease: 'easeInOut', delay: 0.75 },
-                    }}
-                    style={{ transformOrigin: '64px 72px' }}
-                  />
-                </svg>
+                </motion.button>
               </motion.div>
             </div>
 
-            {/* Brand Title */}
+            {/* Staggered wordmark reveal */}
             <motion.h1
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45, delay: 0.3 }}
+              initial={{ opacity: 0, y: 12, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ type: 'spring', stiffness: 260, damping: 22, delay: 0.22 }}
               className="text-3xl font-extrabold tracking-tight text-teal-deep dark:text-teal-100"
             >
               Ay<span className="text-coral">Fa</span>
@@ -156,8 +198,8 @@ export function SplashLoader({ visible = true }) {
             <motion.p
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45, delay: 0.42 }}
-              className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-1"
+              transition={{ duration: 0.45, delay: 0.34 }}
+              className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-1 text-center"
             >
               Satu ruang tenang untuk berdua
             </motion.p>
@@ -166,18 +208,18 @@ export function SplashLoader({ visible = true }) {
             <motion.div
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45, delay: 0.55 }}
+              transition={{ duration: 0.45, delay: 0.46 }}
               className="flex items-center gap-2.5 mt-6"
             >
               {FEATURE_PILLS.map(({ icon: Icon, tone }, idx) => (
                 <motion.span
                   key={idx}
-                  animate={{ y: [0, -6, 0] }}
+                  initial={{ scale: 0.7, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1, y: [0, -6, 0] }}
                   transition={{
-                    duration: 1.4,
-                    repeat: Infinity,
-                    ease: 'easeInOut',
-                    delay: idx * 0.16,
+                    scale: { type: 'spring', stiffness: 280, damping: 18, delay: 0.46 + idx * 0.06 },
+                    opacity: { duration: 0.3, delay: 0.46 + idx * 0.06 },
+                    y: { duration: 1.5, repeat: Infinity, ease: 'easeInOut', delay: idx * 0.16 },
                   }}
                   className={`w-9 h-9 rounded-xl flex items-center justify-center shadow-soft border border-white/60 dark:border-dark-border ${tone}`}
                 >
@@ -186,7 +228,7 @@ export function SplashLoader({ visible = true }) {
               ))}
             </motion.div>
 
-            {/* Smooth gradient progress bar */}
+            {/* Shimmer gradient progress bar */}
             <div className="w-48 h-1.5 rounded-full bg-teal-deep/10 dark:bg-white/10 overflow-hidden mt-6">
               <motion.div
                 initial={{ x: '-100%' }}
@@ -205,13 +247,31 @@ export function SplashLoader({ visible = true }) {
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -8 }}
                   transition={{ duration: 0.24 }}
-                  className="text-[11px] font-semibold text-teal-deep/80 dark:text-teal-200/85"
+                  className="text-[11px] font-semibold text-teal-deep/80 dark:text-teal-200/85 text-center"
                 >
                   {STATUS_MESSAGES[msgIdx]}
                 </motion.p>
               </AnimatePresence>
             </div>
           </div>
+
+          {/* Bottom version info footer */}
+          <motion.footer
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, delay: 0.52 }}
+            className="shrink-0 relative z-10 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] flex flex-col items-center gap-1"
+          >
+            <div className="rounded-full px-3 py-1 bg-white/75 dark:bg-dark-card/75 backdrop-blur-md border border-teal-deep/10 dark:border-dark-border shadow-soft flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
+              <span className="text-[11px] font-bold tracking-wide text-teal-deep dark:text-teal-200 tabular-nums">
+                Versi v{APP_VERSION}
+              </span>
+            </div>
+            <p className="text-[10px] font-medium text-slate-400 dark:text-slate-500">
+              AyFa • Ruang Keluarga
+            </p>
+          </motion.footer>
         </motion.div>
       )}
     </AnimatePresence>

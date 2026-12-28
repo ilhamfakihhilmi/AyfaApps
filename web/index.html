@@ -8,7 +8,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="AyFa" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -28,12 +28,9 @@
     </script>
     <div id="root">
       <div style="min-height:100vh;display:flex;align-items:center;justify-content:center">
-        <svg width="72" height="72" viewBox="0 0 128 128" fill="none" aria-label="AyFa">
-          <rect width="128" height="128" rx="32" fill="#0F4C5C" />
-          <circle cx="88" cy="36" r="14" fill="#E07A5F" fill-opacity="0.92" />
-          <path d="M30 68L64 38L98 68V94C98 98.4183 94.4183 102 90 102H38C33.5817 102 30 98.4183 30 94V68Z" fill="#FBF8F3" />
-          <path d="M64 88C64 88 47 77.6 47 67.2C47 62.1 50.9 58 55.8 58C59.1 58 62.1 59.9 64 62.8C65.9 59.9 68.9 58 72.2 58C77.1 58 81 62.1 81 67.2C81 77.6 64 88 64 88Z" fill="#E07A5F" />
-        </svg>
+        <div style="width:96px;height:72px;border-radius:22px;background:#FBF8F3;display:flex;align-items:center;justify-content:center;padding:12px;box-shadow:0 14px 36px rgba(15,76,92,0.16)">
+          <img src="/logo.png" alt="AyFa" style="width:100%;height:100%;object-fit:contain" />
+        </div>
       </div>
     </div>
     <script type="module" src="/src/main.jsx"></script>
