@@ -1,3 +1,5 @@
+import { normalizeSimpleModeConfig } from './simpleModeConfig.js';
+
 export const BERANDA_SECTION_CATALOG = [
   { id: 'shortcuts', label: 'Pintasan Cepat', desc: 'Goal, Chat AI, Scan Struk & Praktis', autoHideIfEmpty: false },
   { id: 'siKecil', label: 'Kartu Si Kecil', desc: 'Ringkasan kehamilan & tumbuh kembang anak', autoHideIfEmpty: false },
@@ -81,13 +83,18 @@ export function getSectionItemCounts(dash) {
 
 export const SIMPLE_MODE_SECTIONS = new Set(['monthlySummary', 'recentActivities']);
 
-export function shouldShowBerandaSection(sectionId, prefs, counts, simpleMode = false) {
+export function shouldShowBerandaSection(sectionId, prefs, counts, simpleMode = false, simpleConfig = null) {
   const norm = normalizeBerandaPrefs(prefs);
-  if (!norm.visible[sectionId]) return false;
-  if (simpleMode && !SIMPLE_MODE_SECTIONS.has(sectionId)) {
-    return false;
-  }
   const meta = BERANDA_SECTION_CATALOG.find((s) => s.id === sectionId);
+  if (simpleMode) {
+    const sCfg = normalizeSimpleModeConfig(simpleConfig);
+    if (!sCfg.berandaSections[sectionId]) return false;
+    if (meta?.autoHideIfEmpty && norm.hideEmpty && Number(counts?.[sectionId] || 0) === 0) {
+      return false;
+    }
+    return true;
+  }
+  if (!norm.visible[sectionId]) return false;
   if (meta?.autoHideIfEmpty && norm.hideEmpty && Number(counts?.[sectionId] || 0) === 0) {
     return false;
   }

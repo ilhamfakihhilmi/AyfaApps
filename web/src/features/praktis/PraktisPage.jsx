@@ -17,6 +17,7 @@ import {
   Search,
   Send,
   Share2,
+  SlidersHorizontal,
   Smartphone,
   Sparkles,
   Trash2,
@@ -57,7 +58,7 @@ export function PraktisPage() {
   const [params, setParams] = useSearchParams();
   const initial = TABS.some((t) => t.id === params.get('tab')) ? params.get('tab') : 'ai';
   const [active, setActive] = useState(initial);
-  const { family, familyId, user, isOnline, aiVisionEnabled, geminiModel, theme, toggleTheme, simpleMode, toggleSimpleMode, refreshMe, setAccountSheetOpen, logout, toast } = useApp();
+  const { family, familyId, user, isOnline, aiVisionEnabled, geminiModel, theme, toggleTheme, simpleMode, toggleSimpleMode, setSimpleConfigOpen, refreshMe, setAccountSheetOpen, logout, toast } = useApp();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
@@ -1070,6 +1071,9 @@ export function PraktisPage() {
                 Simpel: {simpleMode ? 'Aktif' : 'Nonaktif'}
               </Button>
             </div>
+            <Button variant="soft" onClick={() => setSimpleConfigOpen(true)} className="w-full text-xs">
+              <SlidersHorizontal className="w-4 h-4" /> Atur Menu Mode Simpel
+            </Button>
             {installPrompt && (
               <Button onClick={handleInstallPWA} className="w-full text-xs">
                 <Smartphone className="w-4 h-4" /> Pasang Aplikasi AyFa

@@ -64,3 +64,26 @@ test('simpleMode shows only monthlySummary and recentActivities even when hideEm
   assert.equal(shouldShowBerandaSection('goals', prefs, counts, true), false);
   assert.equal(shouldShowBerandaSection('upcomingEvents', prefs, counts, true), false);
 });
+
+test('custom simpleConfig enables selected sections in simpleMode even if hidden in full mode', () => {
+  const counts = { monthlySummary: 1, recentActivities: 2, goals: 1 };
+  const prefs = normalizeBerandaPrefs({
+    hideEmpty: true,
+    visible: { ibadah: false, siKecil: false },
+  });
+  const simpleConfig = {
+    berandaSections: {
+      monthlySummary: true,
+      recentActivities: false,
+      ibadah: true,
+      siKecil: true,
+      goals: true,
+    },
+  };
+  assert.equal(shouldShowBerandaSection('monthlySummary', prefs, counts, true, simpleConfig), true);
+  assert.equal(shouldShowBerandaSection('recentActivities', prefs, counts, true, simpleConfig), false);
+  assert.equal(shouldShowBerandaSection('ibadah', prefs, counts, true, simpleConfig), true);
+  assert.equal(shouldShowBerandaSection('siKecil', prefs, counts, true, simpleConfig), true);
+  assert.equal(shouldShowBerandaSection('goals', prefs, counts, true, simpleConfig), true);
+  assert.equal(shouldShowBerandaSection('upcomingEvents', prefs, counts, true, simpleConfig), false);
+});

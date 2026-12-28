@@ -20,22 +20,20 @@ const TABS = [
   { id: 'laporan', label: 'Laporan' },
 ];
 
-const SIMPLE_TAB_IDS = new Set(['transaksi', 'wallet', 'laporan']);
-
 export function KeuanganPage() {
-  const { simpleMode } = useApp();
+  const { simpleMode, simpleModeConfig } = useApp();
   const [params, setParams] = useSearchParams();
-  const visibleTabs = simpleMode ? TABS.filter((t) => SIMPLE_TAB_IDS.has(t.id)) : TABS;
+  const visibleTabs = simpleMode ? TABS.filter((t) => Boolean(simpleModeConfig?.keuanganTabs?.[t.id])) : TABS;
   const initial = visibleTabs.some((t) => t.id === params.get('tab')) ? params.get('tab') : 'transaksi';
   const [active, setActive] = useState(initial);
   const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
-    if (simpleMode && !SIMPLE_TAB_IDS.has(active)) {
+    if (simpleMode && !simpleModeConfig?.keuanganTabs?.[active]) {
       setActive('transaksi');
       setParams({ tab: 'transaksi' }, { replace: true });
     }
-  }, [simpleMode, active, setParams]);
+  }, [simpleMode, simpleModeConfig, active, setParams]);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24);
@@ -78,7 +76,7 @@ export function KeuanganPage() {
               </p>
             )}
           </div>
-          {!simpleMode && (
+          {(!simpleMode || simpleModeConfig?.berandaSections?.goals) && (
           <div className="flex items-center gap-1.5 shrink-0">
             <Link
               to="/goal"
@@ -86,12 +84,14 @@ export function KeuanganPage() {
             >
               <Target className="w-3.5 h-3.5" /> Goal
             </Link>
+            {!simpleMode && (
             <Link
               to="/praktis?tab=ekspor"
               className="min-h-[36px] px-2.5 rounded-xl bg-coral-soft dark:bg-coral/20 text-coral-dark dark:text-coral text-xs font-bold flex items-center gap-1"
             >
               <Wrench className="w-3.5 h-3.5" /> Ekspor
             </Link>
+            )}
           </div>
           )}
         </div>

@@ -11,6 +11,7 @@ import {
   Moon,
   Plus,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   Wallet,
@@ -23,25 +24,30 @@ import { hasShownOSNotif, markShownOSNotif, showDeviceNotification, subscribeToW
 import { AyFaLogo } from '../components/UI';
 import { QuickAddSheet } from '../components/QuickAddSheet';
 import { AccountFamilySheet } from '../components/AccountFamilySheet';
+import { SimpleModeConfigSheet } from '../components/SimpleModeConfigSheet';
 import { TxConfirmSheet } from '../components/TxConfirmSheet';
 import { AdzanFloatingBanner } from '../components/AdzanFloatingBanner';
 import { attachGlobalAudioUnlockOnce, playAdzan } from '../lib/adzanAudio';
 import { hasPrayerFired, markPrayerFired } from '../lib/notifications/types';
 import { NotificationService } from '../lib/notifications/notificationService';
+import { isRouteAllowedInSimpleMode } from '../lib/simpleModeConfig';
 import { useIbadahData } from '../features/ibadah/useIbadahData';
 
 const NAV_ITEMS = [
-  { to: '/', label: 'Beranda', icon: Home, end: true },
-  { to: '/keuangan', label: 'Keuangan', icon: Wallet },
-  { to: '/kalender', label: 'Kalender', icon: CalendarDays },
-  { to: '/maintenance', label: 'Maintenance', icon: Wrench },
-  { to: '/berdua', label: 'Berdua', icon: Heart },
+  { id: 'beranda', to: '/', label: 'Beranda', icon: Home, end: true },
+  { id: 'keuangan', to: '/keuangan', label: 'Keuangan', icon: Wallet },
+  { id: 'kalender', to: '/kalender', label: 'Kalender', icon: CalendarDays },
+  { id: 'maintenance', to: '/maintenance', label: 'Maintenance', icon: Wrench },
+  { id: 'berdua', to: '/berdua', label: 'Berdua', icon: Heart },
 ];
 
-const SIMPLE_NAV_ITEMS = [
-  { to: '/', label: 'Beranda', icon: Home, end: true },
-  { to: '/keuangan', label: 'Transaksi', icon: Wallet },
-];
+const NAV_GRID_CLASS = {
+  1: 'grid-cols-1',
+  2: 'grid-cols-2',
+  3: 'grid-cols-3',
+  4: 'grid-cols-4',
+  5: 'grid-cols-5',
+};
 
 export function AppShell() {
   const {
@@ -52,6 +58,9 @@ export function AppShell() {
     theme,
     toggleTheme,
     simpleMode,
+    simpleModeConfig,
+    simpleConfigOpen,
+    setSimpleConfigOpen,
     toggleSimpleMode,
     isOnline,
     offlineCount,
@@ -75,14 +84,13 @@ export function AppShell() {
   // Keep foreground prayer notifications & short adzan audio scheduled on any page
   useIbadahData({ syncTimers: true });
 
-  // Keep navigation focused on transactions when Simple Mode is active
+  // Keep navigation aligned with custom Simple Mode settings
   useEffect(() => {
     if (!simpleMode) return;
-    const p = location.pathname;
-    if (p !== '/' && p !== '/keuangan' && p !== '/praktis') {
+    if (!isRouteAllowedInSimpleMode(location.pathname, simpleModeConfig)) {
       navigate('/keuangan', { replace: true });
     }
-  }, [simpleMode, location.pathname, navigate]);
+  }, [simpleMode, simpleModeConfig, location.pathname, navigate]);
 
   // Handle taps on Capacitor native local notifications
   useEffect(() => {
@@ -261,6 +269,15 @@ export function AppShell() {
     }
   }, [pendingInviteCode, user, family, setAccountSheetOpen]);
 
+  const navItems = simpleMode
+    ? NAV_ITEMS.filter((item) => Boolean(simpleModeConfig?.nav?.[item.id])).map((item) =>
+        item.id === 'keuangan' ? { ...item, label: 'Transaksi' } : item
+      )
+    : NAV_ITEMS;
+  const navGridClass = NAV_GRID_CLASS[navItems.length] || 'grid-cols-2';
+  const showHeaderSearch = !simpleMode || Boolean(simpleModeConfig?.extras?.headerSearch);
+  const showHeaderBell = !simpleMode || Boolean(simpleModeConfig?.extras?.headerNotifBell);
+
   return (
     <div className="min-h-screen bg-cream dark:bg-dark-bg flex flex-col">
       {/* Top Bar */}
@@ -298,29 +315,29 @@ export function AppShell() {
           </div>
 
           <div className="flex items-center gap-0.5 shrink-0">
-            {!simpleMode && (
-              <>
-                <button
-                  onClick={() => navigate('/praktis?tab=cari')}
-                  aria-label="Cari & Alat Praktis"
-                  className="touch-target flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-dark-border"
-                >
-                  <Search className="w-[18px] h-[18px]" />
-                </button>
-                <button
-                  onClick={() => navigate('/si-kecil?openNotif=1')}
-                  aria-label={`Notifikasi${unreadNotifCount > 0 ? ` (${unreadNotifCount} baru)` : ''}`}
-                  title="Pusat Notifikasi Si Kecil"
-                  className="relative touch-target flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-dark-border"
-                >
-                  <Bell className="w-[18px] h-[18px]" />
-                  {unreadNotifCount > 0 && (
-                    <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-coral text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums leading-none">
-                      {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
-                    </span>
-                  )}
-                </button>
-              </>
+            {showHeaderSearch && (
+              <button
+                onClick={() => navigate('/praktis?tab=cari')}
+                aria-label="Cari & Alat Praktis"
+                className="touch-target flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-dark-border"
+              >
+                <Search className="w-[18px] h-[18px]" />
+              </button>
+            )}
+            {showHeaderBell && (
+              <button
+                onClick={() => navigate('/si-kecil?openNotif=1')}
+                aria-label={`Notifikasi${unreadNotifCount > 0 ? ` (${unreadNotifCount} baru)` : ''}`}
+                title="Pusat Notifikasi Si Kecil"
+                className="relative touch-target flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-dark-border"
+              >
+                <Bell className="w-[18px] h-[18px]" />
+                {unreadNotifCount > 0 && (
+                  <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-coral text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums leading-none">
+                    {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
+                  </span>
+                )}
+              </button>
             )}
             <button
               onClick={toggleSimpleMode}
@@ -348,15 +365,24 @@ export function AppShell() {
           <div className="bg-coral-soft/80 dark:bg-coral/20 border-t border-coral/20">
             <div className="max-w-3xl mx-auto px-3.5 sm:px-5 py-1.5 flex items-center justify-between gap-2">
               <span className="text-[11px] font-bold text-coral-dark dark:text-coral truncate">
-                Mode Simpel • Fokus Transaksi
+                Mode Simpel Aktif
               </span>
-              <button
-                type="button"
-                onClick={toggleSimpleMode}
-                className="shrink-0 text-[11px] font-extrabold text-teal-deep dark:text-teal-200 underline underline-offset-2"
-              >
-                Mode Lengkap
-              </button>
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setSimpleConfigOpen(true)}
+                  className="text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1"
+                >
+                  <SlidersHorizontal className="w-3 h-3" /> Atur
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleSimpleMode}
+                  className="text-[11px] font-extrabold text-teal-deep dark:text-teal-200 underline underline-offset-2"
+                >
+                  Mode Lengkap
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -431,8 +457,8 @@ export function AppShell() {
         aria-label="Navigasi utama"
         className="fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-dark-card/95 backdrop-blur-md border-t border-slate-200/80 dark:border-dark-border shadow-nav pb-safe"
       >
-        <div className={`max-w-3xl mx-auto grid ${simpleMode ? 'grid-cols-2' : 'grid-cols-5'} px-1 pt-1.5`}>
-          {(simpleMode ? SIMPLE_NAV_ITEMS : NAV_ITEMS).map(({ to, label, icon: Icon, end }) => (
+        <div className={`max-w-3xl mx-auto grid ${navGridClass} px-1 pt-1.5`}>
+          {navItems.map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to}
               to={to}
@@ -473,6 +499,10 @@ export function AppShell() {
       <AccountFamilySheet
         open={accountSheetOpen}
         onClose={() => setAccountSheetOpen(false)}
+      />
+      <SimpleModeConfigSheet
+        open={simpleConfigOpen}
+        onClose={() => setSimpleConfigOpen(false)}
       />
       <TxConfirmSheet
         notif={activeTxNotif}

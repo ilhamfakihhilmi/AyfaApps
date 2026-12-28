@@ -8,6 +8,11 @@ import { api, setAuthTokenGetter } from '../lib/api';
 import { flushOfflineQueue, getOfflineQueue } from '../lib/offlineQueue';
 import { flushChildOfflineQueue } from '../lib/childOfflineQueue';
 import { useFamilyRealtimeSync } from '../lib/sync';
+import {
+  loadSimpleModeConfig,
+  resetSimpleModeConfig as resetSimpleModeConfigStorage,
+  saveSimpleModeConfig,
+} from '../lib/simpleModeConfig';
 
 const AppContext = createContext(null);
 
@@ -35,6 +40,8 @@ export function AppProvider({ children }) {
   const [bootLoading, setBootLoading] = useState(true);
   const [theme, setTheme] = useState(() => localStorage.getItem('ayfa_theme') || 'light');
   const [simpleMode, setSimpleMode] = useState(() => localStorage.getItem('ayfa_simple_mode') === 'true');
+  const [simpleModeConfig, setSimpleModeConfig] = useState(() => loadSimpleModeConfig(null));
+  const [simpleConfigOpen, setSimpleConfigOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
   const [offlineCount, setOfflineCount] = useState(() => getOfflineQueue().length);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
@@ -138,6 +145,10 @@ export function AppProvider({ children }) {
   useEffect(() => {
     localStorage.setItem('ayfa_simple_mode', String(simpleMode));
   }, [simpleMode]);
+
+  useEffect(() => {
+    setSimpleModeConfig(loadSimpleModeConfig(user?.uid));
+  }, [user?.uid]);
 
   // Configure API auth getter (reads mutable ref so account switches take effect synchronously)
   useEffect(() => {
@@ -393,11 +404,26 @@ export function AppProvider({ children }) {
   const toggleSimpleMode = useCallback(async () => {
     const next = !simpleMode;
     setSimpleMode(next);
-    toast(next ? 'Mode Simpel aktif — fokus transaksi' : 'Mode Lengkap diaktifkan', 'info');
+    toast(next ? 'Mode Simpel aktif — bisa diatur di tombol Atur' : 'Mode Lengkap diaktifkan', 'info');
     if (user) {
       api.put('/me/preferences', { simpleMode: next }).catch(() => {});
     }
   }, [simpleMode, toast, user]);
+
+  const updateSimpleModeConfig = useCallback(
+    (updater) => {
+      setSimpleModeConfig((prev) => {
+        const nextRaw = typeof updater === 'function' ? updater(prev) : updater;
+        return saveSimpleModeConfig(user?.uid, nextRaw);
+      });
+    },
+    [user?.uid]
+  );
+
+  const resetSimpleModeConfig = useCallback(() => {
+    setSimpleModeConfig(resetSimpleModeConfigStorage(user?.uid));
+    toast('Menu Mode Simpel dikembalikan ke fokus transaksi.', 'info');
+  }, [toast, user?.uid]);
 
   const hasRealAccount =
     hasRegisteredUsers ||
@@ -422,6 +448,11 @@ export function AppProvider({ children }) {
     bootLoading,
     theme,
     simpleMode,
+    simpleModeConfig,
+    updateSimpleModeConfig,
+    resetSimpleModeConfig,
+    simpleConfigOpen,
+    setSimpleConfigOpen,
     isOnline,
     offlineCount,
     quickAddOpen,

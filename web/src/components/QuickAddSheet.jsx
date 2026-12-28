@@ -121,7 +121,8 @@ function emptyHomeForm() {
 }
 
 export function QuickAddSheet({ open, autoVoice = false, onClose }) {
-  const { familyId, user, simpleMode, toast, isOnline, refreshOfflineCount } = useApp();
+  const { familyId, user, simpleMode, simpleModeConfig, toast, isOnline, refreshOfflineCount } = useApp();
+  const lockTransactionOnly = Boolean(simpleMode && !simpleModeConfig?.extras?.quickAddMultiDest);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
@@ -132,10 +133,10 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
   const [maintSub, setMaintSub] = useState('servis'); // servis | rumah
 
   useEffect(() => {
-    if (simpleMode && destMode !== 'transaction') {
+    if (lockTransactionOnly && destMode !== 'transaction') {
       setDestMode('transaction');
     }
-  }, [simpleMode, destMode]);
+  }, [lockTransactionOnly, destMode]);
 
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
@@ -273,7 +274,7 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
       });
       setVoiceApplied(transcript);
 
-      if (!simpleMode && group === 'calendar') {
+      if (!lockTransactionOnly && group === 'calendar') {
         setDestMode('calendar');
         if (intent === 'calendar_todo' && res.calendarTodo) {
           setCalSub('todo');
@@ -309,7 +310,7 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
         return;
       }
 
-      if (!simpleMode && group === 'maintenance') {
+      if (!lockTransactionOnly && group === 'maintenance') {
         setDestMode('maintenance');
         if (intent === 'maintenance_rumah' && res.maintenanceHome) {
           setMaintSub('rumah');
@@ -360,7 +361,7 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
       applyDraftToForm(res.transaction, transcript);
       toast(`${modelTxt} mendeteksi ${destLabel} — periksa lalu simpan.`, 'success');
     },
-    [applyDraftToForm, simpleMode, toast, user?.displayName, vehicles, wallets]
+    [applyDraftToForm, lockTransactionOnly, toast, user?.displayName, vehicles, wallets]
   );
 
   const processVoiceTranscript = useCallback(
@@ -375,7 +376,7 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
           try {
             parsed = await api.post(`/families/${familyId}/ai/voice-parse`, {
               transcript,
-              context: simpleMode ? 'transaction' : 'auto',
+              context: lockTransactionOnly ? 'transaction' : 'auto',
               defaultAssignee: user?.displayName || '',
               clientDate: todayKey(),
             });
@@ -391,7 +392,7 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
         setVoiceBusy(false);
       }
     },
-    [applyParsedVoiceResult, familyId, isOnline, simpleMode, user?.displayName, vehicles, wallets]
+    [applyParsedVoiceResult, familyId, isOnline, lockTransactionOnly, user?.displayName, vehicles, wallets]
   );
 
   const smartVoice = useSmartVoice({
@@ -800,7 +801,7 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
           ) : (
             <div className="flex items-center justify-between gap-2">
               <p className="text-[11px] text-slate-700 dark:text-slate-200 leading-snug">
-                {simpleMode ? (
+                {lockTransactionOnly ? (
                   <>Catat transaksi cepat lewat suara dengan <strong>Gemini AI</strong> (mis. &ldquo;beli kopi 25rb gopay&rdquo;).</>
                 ) : (
                   <>Otomatis bedakan <strong>Transaksi</strong>, <strong>Kalender</strong> &amp; <strong>Maintenance</strong> dengan Gemini AI.</>
@@ -818,8 +819,8 @@ export function QuickAddSheet({ open, autoVoice = false, onClose }) {
         </div>
       )}
 
-      {/* Destination Picker (auto-switched by Gemini Pro, hidden in Simple Mode) */}
-      {!simpleMode && (
+      {/* Destination Picker (auto-switched by Gemini Pro, hidden when locked to transactions) */}
+      {!lockTransactionOnly && (
       <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-dark-bg mb-3.5">
         {[
           { id: 'transaction', label: 'Transaksi', icon: Wallet },

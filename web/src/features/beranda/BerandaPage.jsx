@@ -38,7 +38,7 @@ import {
 } from '../../lib/berandaLayout';
 
 export function BerandaPage() {
-  const { user, familyId, simpleMode, setQuickAddOpen, setQuickAddAutoVoice, toast } = useApp();
+  const { user, familyId, simpleMode, simpleModeConfig, setSimpleConfigOpen, setQuickAddOpen, setQuickAddAutoVoice, toast } = useApp();
   const queryClient = useQueryClient();
   const month = currentMonthKey();
   const [payingBill, setPayingBill] = useState(null);
@@ -122,7 +122,7 @@ export function BerandaPage() {
   if (!dash) return null;
 
   const counts = getSectionItemCounts(dash);
-  const show = (id) => shouldShowBerandaSection(id, layoutPrefs, counts, simpleMode);
+  const show = (id) => shouldShowBerandaSection(id, layoutPrefs, counts, simpleMode, simpleModeConfig);
   const hiddenCount = BERANDA_SECTION_CATALOG.filter((s) => !show(s.id)).length;
 
   return (
@@ -499,24 +499,33 @@ export function BerandaPage() {
         </section>
       )}
 
-      {/* Beranda Visibility Settings Trigger */}
-      {!simpleMode && (
+      {/* Beranda / Simple Mode Visibility Settings Trigger */}
       <div className="flex justify-center pt-1 pb-2">
-        <button
-          type="button"
-          onClick={() => setLayoutSheetOpen(true)}
-          className="min-h-[38px] px-4 rounded-full bg-white dark:bg-dark-card border border-slate-200/80 dark:border-dark-border text-[11px] font-bold text-slate-700 dark:text-slate-200 shadow-soft flex items-center gap-1.5 active:scale-95 transition-transform"
-        >
-          <SlidersHorizontal className="w-3.5 h-3.5 text-teal-deep dark:text-teal-300" />
-          Atur tampilan Beranda
-          {hiddenCount > 0 && (
-            <span className="px-1.5 py-0.5 rounded-full bg-teal-soft dark:bg-teal-deep/40 text-teal-deep dark:text-teal-200 text-[10px]">
-              {hiddenCount} disembunyikan
-            </span>
-          )}
-        </button>
+        {simpleMode ? (
+          <button
+            type="button"
+            onClick={() => setSimpleConfigOpen(true)}
+            className="min-h-[38px] px-4 rounded-full bg-white dark:bg-dark-card border border-coral/35 text-[11px] font-bold text-coral-dark dark:text-coral shadow-soft flex items-center gap-1.5 active:scale-95 transition-transform"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            Atur menu Mode Simpel
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setLayoutSheetOpen(true)}
+            className="min-h-[38px] px-4 rounded-full bg-white dark:bg-dark-card border border-slate-200/80 dark:border-dark-border text-[11px] font-bold text-slate-700 dark:text-slate-200 shadow-soft flex items-center gap-1.5 active:scale-95 transition-transform"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-teal-deep dark:text-teal-300" />
+            Atur tampilan Beranda
+            {hiddenCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-teal-soft dark:bg-teal-deep/40 text-teal-deep dark:text-teal-200 text-[10px]">
+                {hiddenCount} disembunyikan
+              </span>
+            )}
+          </button>
+        )}
       </div>
-      )}
 
       {/* Beranda Visibility Settings Sheet */}
       <BottomSheet open={layoutSheetOpen} onClose={() => setLayoutSheetOpen(false)} title="Atur Tampilan Beranda">
